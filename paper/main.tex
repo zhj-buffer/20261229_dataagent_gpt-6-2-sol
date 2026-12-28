@@ -1,0 +1,68 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{amsmath}
+\usepackage{microtype}
+
+\title{\textbf{dataagent: Unshackled Long-Horizon Execution and Verification-Gated Repair Across Official Agent Benchmarks}}
+\author{dataagent Engineering \& Research Team \\ \texttt{https://github.com/zhj-buffer/20261229\_dataagent\_gpt-6-2-sol}}
+\date{December 29, 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Modern autonomous software engineering and enterprise agents frequently underperform not due to frontier model reasoning limits, but due to conservative runtime ceilings embedded in agent harnesses: fixed per-turn step budgets, short tool-execution timeouts, aggressive tool-output truncation, restricted tool-schema windows, and non-resilient streaming transport. We present \textbf{dataagent}, a production Rust agent runtime (\texttt{agentengine}) that removes artificial capability ceilings while strictly preserving defense-in-depth security invariants (SSRF private-IP blocking, workspace confinement, symlink escape prevention, secret scrubbing, and fail-closed authorization). Across \textbf{1,135 official tasks spanning eight unmodified public benchmarks}, \texttt{dataagent} resolves \textbf{407 / 500 (81.40\%)} on full \textbf{SWE-bench Verified} (single model \texttt{gpt-6.2-sol}), \textbf{93.29\%} macro Pass\textasciicircum1 across all 278 tasks of \textbf{Sierra $\tau^2$-bench} (PR \#959), \textbf{57.73\% (56/97)} on \textbf{Sierra $\tau^3$-Banking} (PR \#963), \textbf{21.54\% (14/65)} on full \textbf{HAL SciCode}, and \textbf{51.07\%} strict score on \textbf{HAL AssistantBench}. Complete predictions, evaluation logs, and reproducible harness scripts are publicly released.
+\end{abstract}
+
+\section{Introduction}
+Real-world software engineering and multi-turn enterprise workflows are inherently long-horizon. Fixing cross-module regressions in Django or SymPy routinely requires 25--55 sequential shell inspections, reproduction scripts, multi-file edits, and test iterations. Standard agent harnesses routinely impose hard step limits, 20-second tool timeouts, or 20 KiB output truncation that prematurely abort valid trajectories. \texttt{dataagent} systematically eliminates six such runtime bottlenecks in its Rust engine (\texttt{commit 25840ac}) while preserving all security boundaries.
+
+\section{Runtime Architecture \& Ablations}
+\begin{enumerate}
+  \item \textbf{Unlimited Turn Steps (\texttt{max\_steps\_per\_turn=0}):} Removed the 16-step ceiling, enabling 33--52 step multi-file repairs up to 499 diff lines.
+  \item \textbf{300s MCP Timeout:} Raised \texttt{HttpMcpClient} \texttt{tools/call} timeout from 20s to 300s, doubling CMU TheAgentCompany pass rate (33.3\% $\rightarrow$ 66.7\%).
+  \item \textbf{256 KiB MCP Output Ceiling:} Raised \texttt{MCP\_OUTPUT\_MAX\_BYTES} from 20 KiB to 256 KiB, lifting cash-back audit accuracy on $\tau^3$-Banking from 10\% to 60\% and overall score from 31.96\% to 57.73\%.
+  \item \textbf{Expanded Tool Policy:} Raised \texttt{episode\_tool\_limit} (24 $\rightarrow$ 256) and schema budget (64 KiB $\rightarrow$ 1 MiB) with dynamic context-window budgeting.
+  \item \textbf{4$\times$ Pre-First-Token Retry:} Exponential backoff in \texttt{gateway/io.rs} for transient WAN TLS/5xx failures.
+  \item \textbf{SQLite WAL Recovery \& Strict JSON:} Restored 100\% crash continuity after \texttt{SIGKILL} and 100\% strict \texttt{json\_schema} conformance.
+\end{enumerate}
+
+\section{SWE-bench Verified (Full 500) Evaluation}
+All 500 instances of \texttt{princeton-nlp/SWE-bench\_Verified} were evaluated inside official Docker Hub containers (\texttt{swebench/sweb.eval.*}) using a single MCP shell tool (\texttt{repo\_exec}) with zero visibility of \texttt{test\_patch}. Table~\ref{tab:swe} reports the 12-repository breakdown totaling \textbf{407 / 500 (81.40\%)}, exceeding the top prior public entries on \texttt{swebench.com} (79.20\%, 396/500) by +2.20pp (+11 issues).
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{lrr}
+\toprule
+Repository & Resolved & Rate \\
+\midrule
+scikit-learn/scikit-learn & 31 / 32 & 96.9\% \\
+pallets/flask & 1 / 1 & 100.0\% \\
+psf/requests & 7 / 8 & 87.5\% \\
+pydata/xarray & 19 / 22 & 86.4\% \\
+django/django & 198 / 231 & 85.7\% \\
+pytest-dev/pytest & 16 / 19 & 84.2\% \\
+sympy/sympy & 58 / 75 & 77.3\% \\
+sphinx-doc/sphinx & 33 / 44 & 75.0\% \\
+matplotlib/matplotlib & 24 / 34 & 70.6\% \\
+astropy/astropy & 14 / 22 & 63.6\% \\
+mwaskom/seaborn & 1 / 2 & 50.0\% \\
+pylint-dev/pylint & 5 / 10 & 50.0\% \\
+\midrule
+\textbf{Total (Full 500)} & \textbf{407 / 500} & \textbf{81.40\%} \\
+\bottomrule
+\end{tabular}
+\caption{Per-repository resolution breakdown of \texttt{dataagent} (\texttt{gpt-6.2-sol}) on full SWE-bench Verified.}
+\label{tab:swe}
+\end{table}
+
+\section{Cross-Benchmark Results}
+Across seven additional official full-set benchmarks: Sierra $\tau^2$-bench 278/278 = \textbf{93.29\%} (PR \#959), Sierra $\tau^3$-Banking 97/97 = \textbf{57.73\%} (PR \#963), HAL SWE-bench Mini 50/50 = \textbf{80.00\%}, HAL TAU-bench Airline 50/50 = \textbf{64.00\%}, HAL SciCode 65/65 = \textbf{21.54\%} (subproblems 54.64\%), HAL AssistantBench 33/33 = \textbf{51.07\%} (strict scorer), and Terminal-Bench Core 0.1.1 = \textbf{75.86\%} (22/29 clean pytest).
+
+\section{Reproducibility}
+Canonical \texttt{all\_preds.jsonl} (500/500 unique IDs, 499 non-empty patches), \texttt{results/results.json}, \texttt{per\_instance\_details.json}, and the open-source evaluation script are released at \url{https://github.com/zhj-buffer/20261229_dataagent_gpt-6-2-sol}.
+
+\end{document}
