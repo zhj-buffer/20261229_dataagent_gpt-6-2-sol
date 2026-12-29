@@ -1,0 +1,58 @@
+diff --git a/sympy/geometry/point.py b/sympy/geometry/point.py
+index 7c978c47be..146a5d35b7 100644
+--- a/sympy/geometry/point.py
++++ b/sympy/geometry/point.py
+@@ -105,6 +105,9 @@ class Point(GeometryEntity):
+ 
+     is_Point = True
+ 
++    # Let Point handle multiplication by Expr scalars in either order.
++    _op_priority = 10.001
++
+     def __new__(cls, *args, **kwargs):
+         evaluate = kwargs.get('evaluate', global_evaluate[0])
+         on_morph = kwargs.get('on_morph', 'ignore')
+@@ -261,6 +264,12 @@ def __mul__(self, factor):
+         >>> Point(1, 2)*0.1
+         Point2D(0.1, 0.2)
+ 
++        Multiplication also works with the scalar on the left:
++
++        >>> from sympy import Float
++        >>> Float(0.1)*Point(1, 2)
++        Point2D(0.1, 0.2)
++
+         If this is not desired, the `scale` method can be used or
+         else only multiply or divide by integers:
+ 
+@@ -278,11 +287,30 @@ def __mul__(self, factor):
+         coords = [simplify(x*factor) for x in self.args]
+         return Point(coords, evaluate=False)
+ 
++    def __rmul__(self, factor):
++        return self.__mul__(factor)
++
+     def __neg__(self):
+         """Negate the point."""
+         coords = [-x for x in self.args]
+         return Point(coords, evaluate=False)
+ 
++    # An Expr already deferred to Point; forwarding back would recurse.
++    def __radd__(self, other):
++        if isinstance(other, Expr):
++            return NotImplemented
++        return GeometryEntity.__radd__(self, other)
++
++    def __rdiv__(self, other):
++        if isinstance(other, Expr):
++            return NotImplemented
++        return GeometryEntity.__rdiv__(self, other)
++
++    def __rsub__(self, other):
++        if isinstance(other, Expr):
++            return NotImplemented
++        return GeometryEntity.__rsub__(self, other)
++
+     def __sub__(self, other):
+         """Subtract two points, or subtract a factor from this point's
+         coordinates."""

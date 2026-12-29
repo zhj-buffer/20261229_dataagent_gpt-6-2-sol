@@ -1,0 +1,98 @@
+diff --git a/lib/matplotlib/offsetbox.py b/lib/matplotlib/offsetbox.py
+index 1dee8a23d9..33242993d7 100755
+--- a/lib/matplotlib/offsetbox.py
++++ b/lib/matplotlib/offsetbox.py
+@@ -1505,26 +1505,41 @@ class DraggableBase:
+         if not ref_artist.pickable():
+             ref_artist.set_picker(True)
+         self.got_artist = False
+-        self.canvas = self.ref_artist.figure.canvas
+-        self._use_blit = use_blit and self.canvas.supports_blit
++        self._use_blit = use_blit
++        # Keep the figure's registry for disconnecting after artist removal,
++        # but resolve the canvas dynamically (e.g. after unpickling).
++        self._callbacks = self.canvas.callbacks
+         self.cids = [
+-            self.canvas.callbacks._connect_picklable(
+-                'pick_event', self.on_pick),
+-            self.canvas.callbacks._connect_picklable(
++            self._callbacks._connect_picklable('pick_event', self.on_pick),
++            self._callbacks._connect_picklable(
+                 'button_release_event', self.on_release),
+         ]
+ 
++    @property
++    def canvas(self):
++        return self.ref_artist.figure.canvas
++
++    def __getstate__(self):
++        state = vars(self).copy()
++        # A blit buffer belongs to the canvas and cannot be pickled.
++        state.pop('background', None)
++        return state
++
+     def on_motion(self, evt):
+         if self._check_still_parented() and self.got_artist:
+             dx = evt.x - self.mouse_x
+             dy = evt.y - self.mouse_y
+             self.update_offset(dx, dy)
+-            if self._use_blit:
++            if (self._use_blit and self.canvas.supports_blit
++                    and hasattr(self, 'background')):
+                 self.canvas.restore_region(self.background)
+                 self.ref_artist.draw(
+                     self.ref_artist.figure._get_renderer())
+                 self.canvas.blit()
+             else:
++                if self._use_blit:
++                    # A drag restored from a pickle has no blit buffer.
++                    self.ref_artist.set_animated(False)
+                 self.canvas.draw()
+ 
+     def on_pick(self, evt):
+@@ -1532,7 +1547,7 @@ class DraggableBase:
+             self.mouse_x = evt.mouseevent.x
+             self.mouse_y = evt.mouseevent.y
+             self.got_artist = True
+-            if self._use_blit:
++            if self._use_blit and self.canvas.supports_blit:
+                 self.ref_artist.set_animated(True)
+                 self.canvas.draw()
+                 self.background = \
+@@ -1540,7 +1555,7 @@ class DraggableBase:
+                 self.ref_artist.draw(
+                     self.ref_artist.figure._get_renderer())
+                 self.canvas.blit()
+-            self._c1 = self.canvas.callbacks._connect_picklable(
++            self._c1 = self._callbacks._connect_picklable(
+                 "motion_notify_event", self.on_motion)
+             self.save_offset()
+ 
+@@ -1548,8 +1563,10 @@ class DraggableBase:
+         if self._check_still_parented() and self.got_artist:
+             self.finalize_offset()
+             self.got_artist = False
+-            self.canvas.mpl_disconnect(self._c1)
++            self._callbacks.disconnect(self._c1)
+ 
++            if hasattr(self, 'background'):
++                del self.background
+             if self._use_blit:
+                 self.ref_artist.set_animated(False)
+ 
+@@ -1563,13 +1580,13 @@ class DraggableBase:
+     def disconnect(self):
+         """Disconnect the callbacks."""
+         for cid in self.cids:
+-            self.canvas.mpl_disconnect(cid)
++            self._callbacks.disconnect(cid)
+         try:
+             c1 = self._c1
+         except AttributeError:
+             pass
+         else:
+-            self.canvas.mpl_disconnect(c1)
++            self._callbacks.disconnect(c1)
+ 
+     def save_offset(self):
+         pass

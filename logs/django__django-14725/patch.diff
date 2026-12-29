@@ -1,0 +1,236 @@
+diff --git a/django/forms/models.py b/django/forms/models.py
+index 7effb202e3..f53322af19 100644
+--- a/django/forms/models.py
++++ b/django/forms/models.py
+@@ -568,6 +568,7 @@ class BaseModelFormSet(BaseFormSet):
+     A ``FormSet`` for editing a queryset and/or adding new objects to it.
+     """
+     model = None
++    edit_only = False
+ 
+     # Set of fields that must be unique among forms of this set.
+     unique_fields = set()
+@@ -676,6 +677,9 @@ class BaseModelFormSet(BaseFormSet):
+                 for form in self.saved_forms:
+                     form.save_m2m()
+             self.save_m2m = save_m2m
++        if self.edit_only:
++            self.new_objects = []
++            return self.save_existing_objects(commit)
+         return self.save_existing_objects(commit) + self.save_new_objects(commit)
+ 
+     save.alters_data = True
+@@ -801,6 +805,9 @@ class BaseModelFormSet(BaseFormSet):
+             # 2. The object was already deleted from the database.
+             if obj.pk is None:
+                 continue
++            # An initial form can still have an unsaved instance with a PK.
++            if self.edit_only and obj._state.adding:
++                continue
+             if form in forms_to_delete:
+                 self.deleted_objects.append(obj)
+                 self.delete_existing(obj, commit=commit)
+@@ -875,7 +882,8 @@ def modelformset_factory(model, form=ModelForm, formfield_callback=None,
+                          widgets=None, validate_max=False, localized_fields=None,
+                          labels=None, help_texts=None, error_messages=None,
+                          min_num=None, validate_min=False, field_classes=None,
+-                         absolute_max=None, can_delete_extra=True, renderer=None):
++                         absolute_max=None, can_delete_extra=True, renderer=None,
++                         edit_only=False):
+     """Return a FormSet class for the given Django model class."""
+     meta = getattr(form, 'Meta', None)
+     if (getattr(meta, 'fields', fields) is None and
+@@ -896,6 +904,7 @@ def modelformset_factory(model, form=ModelForm, formfield_callback=None,
+                               absolute_max=absolute_max, can_delete_extra=can_delete_extra,
+                               renderer=renderer)
+     FormSet.model = model
++    FormSet.edit_only = edit_only
+     return FormSet
+ 
+ 
+@@ -1076,7 +1085,8 @@ def inlineformset_factory(parent_model, model, form=ModelForm,
+                           widgets=None, validate_max=False, localized_fields=None,
+                           labels=None, help_texts=None, error_messages=None,
+                           min_num=None, validate_min=False, field_classes=None,
+-                          absolute_max=None, can_delete_extra=True, renderer=None):
++                          absolute_max=None, can_delete_extra=True, renderer=None,
++                          edit_only=False):
+     """
+     Return an ``InlineFormSet`` for the given kwargs.
+ 
+@@ -1109,6 +1119,7 @@ def inlineformset_factory(parent_model, model, form=ModelForm,
+         'absolute_max': absolute_max,
+         'can_delete_extra': can_delete_extra,
+         'renderer': renderer,
++        'edit_only': edit_only,
+     }
+     FormSet = modelformset_factory(model, **kwargs)
+     FormSet.fk = fk
+diff --git a/docs/ref/forms/models.txt b/docs/ref/forms/models.txt
+index c0f0757b3e..b1eeba7f60 100644
+--- a/docs/ref/forms/models.txt
++++ b/docs/ref/forms/models.txt
+@@ -52,7 +52,7 @@ Model Form API reference. For introductory material about model forms, see the
+ ``modelformset_factory``
+ ========================
+ 
+-.. function:: modelformset_factory(model, form=ModelForm, formfield_callback=None, formset=BaseModelFormSet, extra=1, can_delete=False, can_order=False, max_num=None, fields=None, exclude=None, widgets=None, validate_max=False, localized_fields=None, labels=None, help_texts=None, error_messages=None, min_num=None, validate_min=False, field_classes=None, absolute_max=None, can_delete_extra=True, renderer=None)
++.. function:: modelformset_factory(model, form=ModelForm, formfield_callback=None, formset=BaseModelFormSet, extra=1, can_delete=False, can_order=False, max_num=None, fields=None, exclude=None, widgets=None, validate_max=False, localized_fields=None, labels=None, help_texts=None, error_messages=None, min_num=None, validate_min=False, field_classes=None, absolute_max=None, can_delete_extra=True, renderer=None, edit_only=False)
+ 
+     Returns a ``FormSet`` class for the given ``model`` class.
+ 
+@@ -67,16 +67,21 @@ Model Form API reference. For introductory material about model forms, see the
+     through to :func:`~django.forms.formsets.formset_factory`. See
+     :doc:`formsets </topics/forms/formsets>` for details.
+ 
+-    See :ref:`model-formsets` for example usage.
++    Set ``edit_only=True`` to prevent the formset from saving new model
++    instances. See :ref:`model-formsets` for example usage.
+ 
+     .. versionchanged:: 4.0
+ 
+         The ``renderer`` argument was added.
+ 
++    .. versionchanged:: 4.1
++
++        The ``edit_only`` argument was added.
++
+ ``inlineformset_factory``
+ =========================
+ 
+-.. function:: inlineformset_factory(parent_model, model, form=ModelForm, formset=BaseInlineFormSet, fk_name=None, fields=None, exclude=None, extra=3, can_order=False, can_delete=True, max_num=None, formfield_callback=None, widgets=None, validate_max=False, localized_fields=None, labels=None, help_texts=None, error_messages=None, min_num=None, validate_min=False, field_classes=None, absolute_max=None, can_delete_extra=True, renderer=None)
++.. function:: inlineformset_factory(parent_model, model, form=ModelForm, formset=BaseInlineFormSet, fk_name=None, fields=None, exclude=None, extra=3, can_order=False, can_delete=True, max_num=None, formfield_callback=None, widgets=None, validate_max=False, localized_fields=None, labels=None, help_texts=None, error_messages=None, min_num=None, validate_min=False, field_classes=None, absolute_max=None, can_delete_extra=True, renderer=None, edit_only=False)
+ 
+     Returns an ``InlineFormSet`` using :func:`modelformset_factory` with
+     defaults of ``formset=``:class:`~django.forms.models.BaseInlineFormSet`,
+@@ -90,3 +95,7 @@ Model Form API reference. For introductory material about model forms, see the
+     .. versionchanged:: 4.0
+ 
+         The ``renderer`` argument was added.
++
++    .. versionchanged:: 4.1
++
++        The ``edit_only`` argument was added.
+diff --git a/docs/releases/4.1.txt b/docs/releases/4.1.txt
+index f5e7a07bb3..dc799d97a5 100644
+--- a/docs/releases/4.1.txt
++++ b/docs/releases/4.1.txt
+@@ -189,6 +189,10 @@ Forms
+   labels in ``<legend>`` tags via the new ``tag`` argument of
+   :meth:`~django.forms.BoundField.label_tag`.
+ 
++* The new ``edit_only`` argument to :func:`~django.forms.models.modelformset_factory`
++  and :func:`~django.forms.models.inlineformset_factory` allows preventing the
++  creation of new model instances.
++
+ Generic Views
+ ~~~~~~~~~~~~~
+ 
+diff --git a/docs/topics/forms/modelforms.txt b/docs/topics/forms/modelforms.txt
+index cf79fc69c4..0a3825552b 100644
+--- a/docs/topics/forms/modelforms.txt
++++ b/docs/topics/forms/modelforms.txt
+@@ -953,8 +953,8 @@ extra forms displayed.
+ 
+ Also, ``extra=0`` doesn't prevent creation of new model instances as you can
+ :ref:`add additional forms with JavaScript <understanding-the-managementform>`
+-or send additional POST data. Formsets :ticket:`don't yet provide functionality
+-<26142>` for an "edit only" view that prevents creation of new instances.
++or send additional POST data. To prevent creation of new instances, use
++``edit_only=True``.
+ 
+ If the value of ``max_num`` is greater than the number of existing related
+ objects, up to ``extra`` additional blank forms will be added to the formset,
+@@ -972,6 +972,20 @@ so long as the total number of forms does not exceed ``max_num``::
+ A ``max_num`` value of ``None`` (the default) puts a high limit on the number
+ of forms displayed (1000). In practice this is equivalent to no limit.
+ 
++Preventing creation of new objects
++----------------------------------
++
++.. versionadded:: 4.1
++
++Pass ``edit_only=True`` to :func:`~django.forms.models.modelformset_factory`
++or :func:`~django.forms.models.inlineformset_factory` to prevent the formset
++from saving new instances. This does not change which forms are displayed or
++validated. Use ``extra=0`` if you also want to hide blank forms::
++
++    >>> AuthorFormSet = modelformset_factory(
++    ...     Author, fields=('name',), extra=0, edit_only=True,
++    ... )
++
+ Using a model formset in a view
+ -------------------------------
+ 
+diff --git a/tests/model_formsets/tests.py b/tests/model_formsets/tests.py
+index bb1a8a8a5e..07a6fa4388 100644
+--- a/tests/model_formsets/tests.py
++++ b/tests/model_formsets/tests.py
+@@ -22,6 +22,67 @@ from .models import (
+ )
+ 
+ 
++class EditOnlyTests(TestCase):
++    def test_modelformset_edit_only(self):
++        PoetFormSet = modelformset_factory(
++            Poet, fields=['name'], extra=0, can_delete=True, edit_only=True,
++        )
++        poet = Poet.objects.create(name='Original')
++        deleted = Poet.objects.create(name='Delete me')
++        formset = PoetFormSet({
++            'form-TOTAL_FORMS': '3',
++            'form-INITIAL_FORMS': '2',
++            'form-0-id': str(poet.pk),
++            'form-0-name': 'Edited',
++            'form-1-id': str(deleted.pk),
++            'form-1-name': deleted.name,
++            'form-1-DELETE': 'on',
++            'form-2-name': 'New',
++        })
++        self.assertTrue(formset.is_valid(), formset.errors)
++        pending = formset.save(commit=False)
++        self.assertEqual(pending, [poet])
++        self.assertEqual(pending[0].name, 'Edited')
++        self.assertEqual(formset.new_objects, [])
++        poet.refresh_from_db()
++        self.assertEqual(poet.name, 'Original')
++        self.assertTrue(Poet.objects.filter(pk=deleted.pk).exists())
++
++        self.assertEqual(formset.save(), [poet])
++        self.assertSequenceEqual(Poet.objects.values_list('name', flat=True), ['Edited'])
++
++    def test_modelformset_edit_only_ignores_unsaved_initial_instance(self):
++        FormSet = modelformset_factory(
++            CustomPrimaryKey, fields=['my_pk', 'some_field'], edit_only=True,
++        )
++        formset = FormSet({
++            'form-TOTAL_FORMS': '1',
++            'form-INITIAL_FORMS': '1',
++            'form-0-my_pk': 'new',
++            'form-0-some_field': 'New',
++        })
++        self.assertTrue(formset.is_valid(), formset.errors)
++        self.assertEqual(formset.save(), [])
++        self.assertFalse(CustomPrimaryKey.objects.exists())
++
++    def test_inlineformset_edit_only(self):
++        PoemFormSet = inlineformset_factory(
++            Poet, Poem, fields=['name'], edit_only=True,
++        )
++        poet = Poet.objects.create(name='Poet')
++        poem = Poem.objects.create(poet=poet, name='Original')
++        formset = PoemFormSet({
++            'poem_set-TOTAL_FORMS': '2',
++            'poem_set-INITIAL_FORMS': '1',
++            'poem_set-0-id': str(poem.pk),
++            'poem_set-0-name': 'Edited',
++            'poem_set-1-name': 'New',
++        }, instance=poet)
++        self.assertTrue(formset.is_valid(), formset.errors)
++        self.assertEqual(formset.save(), [poem])
++        self.assertSequenceEqual(Poem.objects.values_list('name', flat=True), ['Edited'])
++
++
+ class DeletionTests(TestCase):
+     def test_deletion(self):
+         PoetFormSet = modelformset_factory(Poet, fields="__all__", can_delete=True)

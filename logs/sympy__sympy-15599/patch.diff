@@ -1,0 +1,34 @@
+diff --git a/sympy/core/mod.py b/sympy/core/mod.py
+index eae25630cc..91890ad0fc 100644
+--- a/sympy/core/mod.py
++++ b/sympy/core/mod.py
+@@ -118,6 +118,14 @@ def doit(p, q):
+                 return cls(net, q)
+ 
+         elif isinstance(p, Mul):
++            # Reducing the coefficient preserves the remainder only when
++            # the other factors multiply to an integer.
++            coeff, factors = p.as_coeff_Mul()
++            if coeff.is_Integer and q.is_Integer and factors.is_integer:
++                reduced = coeff % q
++                if reduced != coeff:
++                    return cls(reduced*factors, q)
++
+             # separating into modulus and non modulus
+             both_l = non_mod_l, mod_l = [], []
+             for arg in p.args:
+diff --git a/sympy/core/tests/test_arit.py b/sympy/core/tests/test_arit.py
+index 04d3b1ab9f..a20e893941 100644
+--- a/sympy/core/tests/test_arit.py
++++ b/sympy/core/tests/test_arit.py
+@@ -1624,6 +1624,10 @@ def test_Mod():
+     i = Symbol('i', integer=True)
+     assert (3*i*x) % (2*i*y) == i*Mod(3*x, 2*y)
+     assert Mod(4*i, 4) == 0
++    assert Mod(3*i, 2) == Mod(i, 2)
++    assert Mod(5*i, 3) == Mod(2*i, 3)
++    assert Mod(3*i, -2) == Mod(-i, -2)
++    assert Mod(3*x, 2).subs(x, S.Half) == S(3)/2
+ 
+     # issue 8677
+     n = Symbol('n', integer=True, positive=True)

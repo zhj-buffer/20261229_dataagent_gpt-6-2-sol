@@ -1,0 +1,63 @@
+diff --git a/sklearn/model_selection/_split.py b/sklearn/model_selection/_split.py
+index 24394f869..03f7c85be 100644
+--- a/sklearn/model_selection/_split.py
++++ b/sklearn/model_selection/_split.py
+@@ -576,8 +576,8 @@ class StratifiedKFold(_BaseKFold):
+             ``n_splits`` default value will change from 3 to 5 in v0.22.
+ 
+     shuffle : boolean, optional
+-        Whether to shuffle each stratification of the data before splitting
+-        into batches.
++        Whether to shuffle the samples of each class before splitting into
++        batches. The samples within each split will not be shuffled.
+ 
+     random_state : int, RandomState instance or None, optional, default=None
+         If int, random_state is the seed used by the random number generator;
+@@ -620,7 +620,6 @@ class StratifiedKFold(_BaseKFold):
+         super().__init__(n_splits, shuffle, random_state)
+ 
+     def _make_test_folds(self, X, y=None):
+-        rng = self.random_state
+         y = np.asarray(y)
+         type_of_target_y = type_of_target(y)
+         allowed_target_types = ('binary', 'multiclass')
+@@ -651,6 +650,8 @@ class StratifiedKFold(_BaseKFold):
+         # NOTE: Passing the data corresponding to ith class say X[y==class_i]
+         # will break when the data is not 100% stratifiable for all classes.
+         # So we pass np.zeroes(max(c, n_splits)) as data to the KFold
++        # Share one RNG so that each class gets a separate shuffle.
++        rng = check_random_state(self.random_state) if self.shuffle else None
+         per_cls_cvs = [
+             KFold(self.n_splits, shuffle=self.shuffle,
+                   random_state=rng).split(np.zeros(max(count, self.n_splits)))
+diff --git a/sklearn/model_selection/tests/test_split.py b/sklearn/model_selection/tests/test_split.py
+index 5981df285..abe435647 100644
+--- a/sklearn/model_selection/tests/test_split.py
++++ b/sklearn/model_selection/tests/test_split.py
+@@ -481,17 +481,19 @@ def test_shuffle_kfold_stratifiedkfold_reproducibility():
+                     np.testing.assert_array_equal(test_a, test_b)
+ 
+ 
+-def test_shuffle_stratifiedkfold():
++@pytest.mark.parametrize('n_splits', [5, 20])
++def test_shuffle_stratifiedkfold(n_splits):
+     # Check that shuffling is happening when requested, and for proper
+     # sample coverage
+     X_40 = np.ones(40)
+     y = [0] * 20 + [1] * 20
+-    kf0 = StratifiedKFold(5, shuffle=True, random_state=0)
+-    kf1 = StratifiedKFold(5, shuffle=True, random_state=1)
+-    for (_, test0), (_, test1) in zip(kf0.split(X_40, y),
+-                                      kf1.split(X_40, y)):
+-        assert_not_equal(set(test0), set(test1))
+-    check_cv_coverage(kf0, X_40, y, groups=None, expected_n_splits=5)
++    kf0 = StratifiedKFold(n_splits, shuffle=True, random_state=0)
++    kf1 = StratifiedKFold(n_splits, shuffle=True, random_state=1)
++    folds0 = {tuple(test) for _, test in kf0.split(X_40, y)}
++    folds1 = {tuple(test) for _, test in kf1.split(X_40, y)}
++    # Shuffle must change fold membership, not just the order of the folds.
++    assert folds0 != folds1
++    check_cv_coverage(kf0, X_40, y, groups=None, expected_n_splits=n_splits)
+ 
+ 
+ def test_kfold_can_detect_dependent_samples_on_digits():  # see #2372

@@ -1,0 +1,45 @@
+diff --git a/sympy/simplify/simplify.py b/sympy/simplify/simplify.py
+index c6b511f206..ee3fffe6e5 100644
+--- a/sympy/simplify/simplify.py
++++ b/sympy/simplify/simplify.py
+@@ -7,6 +7,7 @@
+                         expand_power_exp)
+ from sympy.core.compatibility import iterable, ordered, range, as_int
+ from sympy.core.evaluate import global_evaluate
++from sympy.core.facts import InconsistentAssumptions
+ from sympy.core.function import expand_log, count_ops, _mexpand, _coeff_isneg, nfloat
+ from sympy.core.numbers import Float, I, pi, Rational, Integer
+ from sympy.core.rules import Transform
+@@ -204,10 +205,10 @@ def posify(eq):
+     dictionary containing the mapping between the old and new
+     symbols.
+ 
+-    Any symbol that has positive=None will be replaced with a positive dummy
+-    symbol having the same name. This replacement will allow more symbolic
+-    processing of expressions, especially those involving powers and
+-    logarithms.
++    A symbol with unknown positivity is replaced by a positive dummy with
++    the same name and assumptions, unless positivity conflicts with those
++    assumptions. This replacement allows more symbolic processing of
++    expressions, especially those involving powers and logarithms.
+ 
+     A dictionary that can be sent to subs to restore eq to its original
+     symbols is also returned.
+@@ -251,8 +252,15 @@ def posify(eq):
+             eq[i] = e.subs(reps)
+         return f(eq), {r: s for s, r in reps.items()}
+ 
+-    reps = {s: Dummy(s.name, positive=True)
+-                 for s in eq.free_symbols if s.is_positive is None}
++    reps = {}
++    for s in eq.free_symbols:
++        if s.is_positive is None:
++            assumptions = s.assumptions0
++            assumptions['positive'] = True
++            try:
++                reps[s] = Dummy(s.name, **assumptions)
++            except InconsistentAssumptions:
++                pass
+     eq = eq.subs(reps)
+     return eq, {r: s for s, r in reps.items()}
+ 

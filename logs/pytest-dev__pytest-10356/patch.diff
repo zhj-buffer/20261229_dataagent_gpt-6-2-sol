@@ -1,0 +1,47 @@
+diff --git a/src/_pytest/mark/structures.py b/src/_pytest/mark/structures.py
+index 800a25c92..09b616efd 100644
+--- a/src/_pytest/mark/structures.py
++++ b/src/_pytest/mark/structures.py
+@@ -355,12 +355,24 @@ class MarkDecorator:
+         return self.with_args(*args, **kwargs)
+ 
+ 
+-def get_unpacked_marks(obj: object) -> Iterable[Mark]:
+-    """Obtain the unpacked marks that are stored on an object."""
+-    mark_list = getattr(obj, "pytestmark", [])
+-    if not isinstance(mark_list, list):
+-        mark_list = [mark_list]
+-    return normalize_mark_list(mark_list)
++def get_unpacked_marks(obj: object, *, consider_mro: bool = True) -> Iterable[Mark]:
++    """Obtain the unpacked marks that are stored on an object.
++
++    For classes, include marks from the bases in reverse MRO by default.
++    """
++    if isinstance(obj, type):
++        classes = reversed(obj.__mro__) if consider_mro else (obj,)
++        mark_lists = [cls.__dict__.get("pytestmark", []) for cls in classes]
++    else:
++        mark_lists = [getattr(obj, "pytestmark", [])]
++
++    marks = []
++    for mark_list in mark_lists:
++        if isinstance(mark_list, list):
++            marks.extend(mark_list)
++        else:
++            marks.append(mark_list)
++    return normalize_mark_list(marks)
+ 
+ 
+ def normalize_mark_list(
+@@ -386,9 +398,8 @@ def store_mark(obj, mark: Mark) -> None:
+     This is used to implement the Mark declarations/decorators correctly.
+     """
+     assert isinstance(mark, Mark), mark
+-    # Always reassign name to avoid updating pytestmark in a reference that
+-    # was only borrowed.
+-    obj.pytestmark = [*get_unpacked_marks(obj), mark]
++    # Leave inherited marks on their defining classes so they aren't collected twice.
++    obj.pytestmark = [*get_unpacked_marks(obj, consider_mro=False), mark]
+ 
+ 
+ # Typing for builtin pytest marks. This is cheating; it gives builtin marks

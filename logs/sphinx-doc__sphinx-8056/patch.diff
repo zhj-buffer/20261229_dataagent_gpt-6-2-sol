@@ -1,0 +1,28 @@
+diff --git a/sphinx/ext/napoleon/docstring.py b/sphinx/ext/napoleon/docstring.py
+index b3daa06f1..8164a5c25 100644
+--- a/sphinx/ext/napoleon/docstring.py
++++ b/sphinx/ext/napoleon/docstring.py
+@@ -1082,11 +1082,21 @@ class NumpyDocstring(GoogleDocstring):
+     def _escape_args_and_kwargs(self, name: str) -> str:
+         func = super()._escape_args_and_kwargs
+ 
+-        if ", " in name:
+-            return ", ".join(func(param) for param in name.split(", "))
++        if "," in name:
++            return ", ".join(func(param.strip()) for param in name.split(","))
+         else:
+             return func(name)
+ 
++    def _format_docutils_params(self, fields: List[Tuple[str, str, List[str]]],
++                                field_role: str = 'param', type_role: str = 'type'
++                                ) -> List[str]:
++        # A typed field accepts only one parameter name. Whitespace in a
++        # combined name would be interpreted as separating an inline type.
++        fields = [(name.strip(), _type, desc)
++                  for names, _type, desc in fields
++                  for name in names.split(',')]
++        return super()._format_docutils_params(fields, field_role, type_role)
++
+     def _consume_field(self, parse_type: bool = True, prefer_type: bool = False
+                        ) -> Tuple[str, str, List[str]]:
+         line = next(self._line_iter)

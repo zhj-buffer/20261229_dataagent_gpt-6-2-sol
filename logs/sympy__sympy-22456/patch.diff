@@ -1,0 +1,81 @@
+diff --git a/sympy/codegen/ast.py b/sympy/codegen/ast.py
+index a02714b174..92981c34cb 100644
+--- a/sympy/codegen/ast.py
++++ b/sympy/codegen/ast.py
+@@ -135,6 +135,7 @@
+ from sympy.core.basic import Basic
+ from sympy.core.expr import Expr
+ from sympy.core.numbers import Float, Integer, oo
++from sympy.core.symbol import Str
+ from sympy.core.sympify import _sympify, sympify, SympifyError
+ from sympy.utilities.iterables import (iterable, topological_sort,
+                                        numbered_symbols, filter_symbols)
+@@ -895,14 +896,23 @@ class String(Token):
+ 
+     """
+     __slots__ = ('text',)
+-    not_in_args = ['text']
+     is_Atom = True
+ 
++    def __new__(cls, *args, **kwargs):
++        obj = super().__new__(cls, *args, **kwargs)
++        # Keep the public text attribute a Python string, while .args
++        # contains the corresponding SymPy object.
++        if isinstance(obj.text, Str):
++            obj.text = obj.text.name
++        return obj
++
+     @classmethod
+     def _construct_text(cls, text):
++        if isinstance(text, Str):
++            return text
+         if not isinstance(text, str):
+             raise TypeError("Argument text is not a string type.")
+-        return text
++        return Str(text)
+ 
+     def _sympystr(self, printer, *args, **kwargs):
+         return self.text
+diff --git a/sympy/codegen/tests/test_ast.py b/sympy/codegen/tests/test_ast.py
+index 00c5d4cf28..b4514b742b 100644
+--- a/sympy/codegen/tests/test_ast.py
++++ b/sympy/codegen/tests/test_ast.py
+@@ -267,6 +267,7 @@ def test_String():
+     assert st == String('foobar')
+     assert st.text == 'foobar'
+     assert st.func(**st.kwargs()) == st
++    assert st.func(*st.args) == st
+ 
+ 
+     class Signifier(String):
+@@ -275,6 +276,10 @@ class Signifier(String):
+     si = Signifier('foobar')
+     assert si != st
+     assert si.text == st.text
++    for cls in (String, QuotedString, Comment, Signifier):
++        empty = cls(text='')
++        assert empty.func(*empty.args) == empty
++        assert empty.text == ''
+     s = String('foo')
+     assert str(s) == 'foo'
+     assert repr(s) == "String('foo')"
+diff --git a/sympy/codegen/tests/test_cnodes.py b/sympy/codegen/tests/test_cnodes.py
+index f0578d66e8..a936179d6f 100644
+--- a/sympy/codegen/tests/test_cnodes.py
++++ b/sympy/codegen/tests/test_cnodes.py
+@@ -1,4 +1,4 @@
+-from sympy.core.symbol import symbols
++from sympy.core.symbol import Str, symbols
+ from sympy.printing.codeprinter import ccode
+ from sympy.codegen.ast import Declaration, Variable, float64, int64, String, CodeBlock
+ from sympy.codegen.cnodes import (
+@@ -78,7 +78,8 @@ def test_sizeof():
+     assert ccode(sz) == 'sizeof(%s)' % typename
+     assert sz.func(*sz.args) == sz
+     assert not sz.is_Atom
+-    assert sz.atoms() == {String('unsigned int'), String('sizeof')}
++    assert sz.atoms() == {Str('unsigned int'), Str('sizeof')}
++    assert sz.atoms(String) == {String('unsigned int'), String('sizeof')}
+ 
+ 
+ def test_struct():

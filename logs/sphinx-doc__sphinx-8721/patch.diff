@@ -1,0 +1,55 @@
+diff --git a/sphinx/ext/viewcode.py b/sphinx/ext/viewcode.py
+index a7d52a91c..adc491fe9 100644
+--- a/sphinx/ext/viewcode.py
++++ b/sphinx/ext/viewcode.py
+@@ -50,14 +50,19 @@ def _get_full_modname(app: Sphinx, modname: str, attribute: str) -> Optional[str
+         return None
+ 
+ 
++def viewcode_enabled(app: Sphinx) -> bool:
++    if app.builder.format != 'html' or app.builder.name == 'singlehtml':
++        return False
++    if app.builder.name.startswith('epub') and not app.config.viewcode_enable_epub:
++        return False
++    return True
++
++
+ def doctree_read(app: Sphinx, doctree: Node) -> None:
++    # Doctrees can be shared across builders, so defer builder checks until writing.
+     env = app.builder.env
+     if not hasattr(env, '_viewcode_modules'):
+         env._viewcode_modules = {}  # type: ignore
+-    if app.builder.name == "singlehtml":
+-        return
+-    if app.builder.name.startswith("epub") and not env.config.viewcode_enable_epub:
+-        return
+ 
+     def has_tag(modname: str, fullname: str, docname: str, refname: str) -> bool:
+         entry = env._viewcode_modules.get(modname, None)  # type: ignore
+@@ -138,6 +143,8 @@ def missing_reference(app: Sphinx, env: BuildEnvironment, node: Element, contnod
+                       ) -> Optional[Node]:
+     # resolve our "viewcode" reference nodes -- they need special treatment
+     if node['reftype'] == 'viewcode':
++        if not viewcode_enabled(app):
++            return nodes.comment()
+         return make_refnode(app.builder, node['refdoc'], node['reftarget'],
+                             node['refid'], contnode)
+ 
+@@ -179,6 +186,9 @@ def should_generate_module_page(app: Sphinx, modname: str) -> bool:
+ 
+ 
+ def collect_pages(app: Sphinx) -> Generator[Tuple[str, Dict[str, Any], str], None, None]:
++    if not viewcode_enabled(app):
++        return
++
+     env = app.builder.env
+     if not hasattr(env, '_viewcode_modules'):
+         return
+@@ -290,6 +300,6 @@ def setup(app: Sphinx) -> Dict[str, Any]:
+     app.add_event('viewcode-follow-imported')
+     return {
+         'version': sphinx.__display_version__,
+-        'env_version': 1,
++        'env_version': 2,
+         'parallel_read_safe': True
+     }

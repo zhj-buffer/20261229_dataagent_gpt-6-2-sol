@@ -1,0 +1,38 @@
+diff --git a/xarray/core/dataset.py b/xarray/core/dataset.py
+index ac0a923d..ee3d6dff 100644
+--- a/xarray/core/dataset.py
++++ b/xarray/core/dataset.py
+@@ -3547,7 +3547,7 @@ class Dataset(Mapping, ImplementsDatasetReduce, DataWithCoords):
+ 
+     def merge(
+         self,
+-        other: "CoercibleMapping",
++        other: Union["DataArray", "CoercibleMapping"],
+         inplace: bool = None,
+         overwrite_vars: Union[Hashable, Iterable[Hashable]] = frozenset(),
+         compat: str = "no_conflicts",
+@@ -3563,8 +3563,9 @@ class Dataset(Mapping, ImplementsDatasetReduce, DataWithCoords):
+ 
+         Parameters
+         ----------
+-        other : Dataset or castable to Dataset
+-            Dataset or variables to merge with this dataset.
++        other : Dataset, DataArray or castable to Dataset
++            Dataset or variables to merge with this dataset. A DataArray must
++            have a name and is converted to a Dataset before merging.
+         overwrite_vars : Hashable or iterable of Hashable, optional
+             If provided, update variables of these name(s) without checking for
+             conflicts in this dataset.
+@@ -3603,7 +3604,12 @@ class Dataset(Mapping, ImplementsDatasetReduce, DataWithCoords):
+         MergeError
+             If any variables conflict (see ``compat``).
+         """
++        from .dataarray import DataArray
++
+         _check_inplace(inplace)
++        if isinstance(other, DataArray):
++            other = other.to_dataset()
++
+         merge_result = dataset_merge_method(
+             self,
+             other,

@@ -1,0 +1,81 @@
+diff --git a/sympy/polys/factortools.py b/sympy/polys/factortools.py
+index c6a5f9f063..651bd7cbfb 100644
+--- a/sympy/polys/factortools.py
++++ b/sympy/polys/factortools.py
+@@ -1146,6 +1146,15 @@ def dmp_ext_factor(f, u, K):
+     if all(d <= 0 for d in dmp_degree_list(f, u)):
+         return lc, []
+ 
++    # The square-free norm shifts only the main variable, so factor the
++    # content (which is independent of that variable) separately.
++    content, f = dmp_primitive(f, u, K)
++    _, content_factors = dmp_ext_factor(content, u - 1, K)
++    content_factors = [([factor], k) for factor, k in content_factors]
++
++    if dmp_degree(f, u) == 0:
++        return lc, content_factors
++
+     f, F = dmp_sqf_part(f, u, K), f
+     s, g, r = dmp_sqf_norm(f, u, K)
+ 
+@@ -1162,7 +1171,8 @@ def dmp_ext_factor(f, u, K):
+             h = dmp_compose(h, H, u, K)
+             factors[i] = h
+ 
+-    return lc, dmp_trial_division(F, factors, u, K)
++    factors = dmp_trial_division(F, factors, u, K)
++    return lc, _sort_factors(content_factors + factors)
+ 
+ 
+ def dup_gf_factor(f, K):
+diff --git a/sympy/polys/tests/test_factortools.py b/sympy/polys/tests/test_factortools.py
+index 7bcd935756..c702eb29da 100644
+--- a/sympy/polys/tests/test_factortools.py
++++ b/sympy/polys/tests/test_factortools.py
+@@ -496,6 +496,13 @@ def anp(x):
+         (anp([QQ(2)]), [(anp([QQ(1)])*x + anp([QQ(-1), QQ(0)])*y, 1),
+                         (anp([QQ(1)])*x + anp([QQ( 1), QQ(0)])*y, 1)])
+ 
++    a = anp([QQ(1), QQ(0)])
++    assert R.dmp_ext_factor((x - 1)*(y - 1)) == (
++        R.domain.one, [(y - 1, 1), (x - 1, 1)])
++    assert R.dmp_ext_factor(2*(x - 1)**3*(y**2 - 2)**2) == (
++        anp([QQ(2)]), [(y - a, 2), (y + a, 2), (x - 1, 3)])
++    assert R.dmp_ext_factor(a*(y - 1)**2) == (a, [(y - 1, 2)])
++
+ 
+ def test_dup_factor_list():
+     R, x = ring("x", ZZ)
+diff --git a/sympy/polys/tests/test_polytools.py b/sympy/polys/tests/test_polytools.py
+index b0b4cd6132..f11a13fed2 100644
+--- a/sympy/polys/tests/test_polytools.py
++++ b/sympy/polys/tests/test_polytools.py
+@@ -58,7 +58,7 @@
+ from sympy.core.basic import _aresame
+ from sympy.core.compatibility import iterable
+ from sympy.core.mul import _keep_coeff
+-from sympy.testing.pytest import raises, XFAIL, warns_deprecated_sympy
++from sympy.testing.pytest import raises, warns_deprecated_sympy
+ 
+ from sympy.abc import a, b, c, d, p, q, t, w, x, y, z
+ from sympy import MatrixSymbol, Matrix
+@@ -2425,6 +2425,11 @@ def test_factor():
+     assert factor(2*x**2 - 4*y**2, extension=sqrt(2)) == \
+         2*((x + sqrt(2)*y)*(x - sqrt(2)*y))
+ 
++    f = (x - 1)*(y - 1)
++    assert factor(expand(f), extension=[I]) == f
++    f = (x + I)*(y - 1)**2
++    assert factor(expand(f), extension=True) == f
++
+     assert factor(x - 1) == x - 1
+     assert factor(-x - 1) == -x - 1
+ 
+@@ -3249,7 +3254,6 @@ def test_poly_matching_consistency():
+     assert Poly(x, x) * I == Poly(I*x, x)
+ 
+ 
+-@XFAIL
+ def test_issue_5786():
+     assert expand(factor(expand(
+         (x - I*y)*(z - I*t)), extension=[I])) == -I*t*x - t*y + x*z - I*y*z

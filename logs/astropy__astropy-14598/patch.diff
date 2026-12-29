@@ -1,0 +1,96 @@
+diff --git a/astropy/io/fits/card.py b/astropy/io/fits/card.py
+index 1b3285ddc..db21e0a52 100644
+--- a/astropy/io/fits/card.py
++++ b/astropy/io/fits/card.py
+@@ -63,8 +63,8 @@ class Card(_Verify):
+     _number_NFSC_RE = re.compile(rf"(?P<sign>[+-])? *0*?(?P<digt>{_digits_NFSC})")
+ 
+     # Used in cards using the CONTINUE convention which expect a string
+-    # followed by an optional comment
+-    _strg = r"\'(?P<strg>([ -~]+?|\'\'|) *?)\'(?=$|/| )"
++    # followed by an optional comment. Within the string, quotes are doubled.
++    _strg = r"'(?P<strg>(?:[ -&(-~]|'')*)'(?=$|/| )"
+     _comm_field = r"(?P<comm_field>(?P<sepr>/ *)(?P<comm>(.|\n)*))"
+     _strg_comment_RE = re.compile(f"({_strg})? *{_comm_field}?")
+ 
+@@ -84,20 +84,6 @@ class Card(_Verify):
+         r'(?P<valu_field> *'
+             r'(?P<valu>'
+ 
+-                #  The <strg> regex is not correct for all cases, but
+-                #  it comes pretty darn close.  It appears to find the
+-                #  end of a string rather well, but will accept
+-                #  strings with an odd number of single quotes,
+-                #  instead of issuing an error.  The FITS standard
+-                #  appears vague on this issue and only states that a
+-                #  string should not end with two single quotes,
+-                #  whereas it should not end with an even number of
+-                #  quotes to be precise.
+-                #
+-                #  Note that a non-greedy match is done for a string,
+-                #  since a greedy match will find a single-quote after
+-                #  the comment separator resulting in an incorrect
+-                #  match.
+                 rf'{_strg}|'
+                 r'(?P<bool>[FT])|'
+                 r'(?P<numr>' + _numr_FSC + r')|'
+@@ -858,8 +844,8 @@ class Card(_Verify):
+                 if not m:
+                     return kw, vc
+ 
+-                value = m.group("strg") or ""
+-                value = value.rstrip().replace("''", "'")
++                # Keep quotes escaped: the joined value is parsed again.
++                value = (m.group("strg") or "").rstrip()
+                 if value and value[-1] == "&":
+                     value = value[:-1]
+                 values.append(value)
+@@ -1058,7 +1044,7 @@ class Card(_Verify):
+ 
+         # do the value string
+         value = self._value.replace("'", "''")
+-        words = _words_group(value, value_length)
++        words = _words_group(value, value_length, preserve_escaped_quotes=True)
+         for idx, word in enumerate(words):
+             if idx == 0:
+                 headstr = "{:{len}}= ".format(self.keyword, len=KEYWORD_LENGTH)
+diff --git a/astropy/io/fits/util.py b/astropy/io/fits/util.py
+index 8561684a0..5c67ceb96 100644
+--- a/astropy/io/fits/util.py
++++ b/astropy/io/fits/util.py
+@@ -735,12 +735,13 @@ def _str_to_num(val):
+     return num
+ 
+ 
+-def _words_group(s, width):
++def _words_group(s, width, *, preserve_escaped_quotes=False):
+     """
+-    Split a long string into parts where each part is no longer than ``strlen``
++    Split a long string into parts where each part is no longer than ``width``
+     and no word is cut into two pieces.  But if there are any single words
+-    which are longer than ``strlen``, then they will be split in the middle of
+-    the word.
++    which are longer than ``width``, then they will be split in the middle of
++    the word. If ``preserve_escaped_quotes`` is true, each pair of single
++    quotes is kept together (the width must be at least 2 in this case).
+     """
+     words = []
+     slen = len(s)
+@@ -765,9 +766,16 @@ def _words_group(s, width):
+         else:
+             offset = -1
+ 
+-        # check for one word longer than strlen, break in the middle
++        # check for one word longer than width, break in the middle
+         if offset <= xoffset:
+             offset = min(xoffset + width, slen)
++            if preserve_escaped_quotes and offset < slen and s[offset] == "'":
++                # A run of quotes is paired from the start, so an odd
++                # number to the left of the boundary leaves a split pair.
++                start = offset
++                while start > xoffset and s[start - 1] == "'":
++                    start -= 1
++                offset -= (offset - start) % 2
+ 
+         # collect the pieces in a list
+         words.append(s[xoffset:offset])

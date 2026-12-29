@@ -1,0 +1,110 @@
+diff --git a/sphinx/domains/std.py b/sphinx/domains/std.py
+index d820cfe5c..faabba4ba 100644
+--- a/sphinx/domains/std.py
++++ b/sphinx/domains/std.py
+@@ -305,7 +305,7 @@ def make_glossary_term(env: "BuildEnvironment", textnodes: Iterable[Node], index
+         term['ids'].append(node_id)
+ 
+     std = cast(StandardDomain, env.get_domain('std'))
+-    std.note_object('term', termtext.lower(), node_id, location=term)
++    std.note_object('term', termtext, node_id, location=term)
+ 
+     # add an index entry too
+     indexnode = addnodes.index()
+@@ -565,8 +565,7 @@ class StandardDomain(Domain):
+         # links to tokens in grammar productions
+         'token':   TokenXRefRole(),
+         # links to terms in glossary
+-        'term':    XRefRole(lowercase=True, innernodeclass=nodes.inline,
+-                            warn_dangling=True),
++        'term':    XRefRole(innernodeclass=nodes.inline, warn_dangling=True),
+         # links to headings or arbitrary labels
+         'ref':     XRefRole(lowercase=True, innernodeclass=nodes.inline,
+                             warn_dangling=True),
+@@ -923,20 +922,26 @@ class StandardDomain(Domain):
+         return make_refnode(builder, fromdocname, docname,
+                             labelid, contnode)
+ 
++    def _lookup_object(self, objtype: str, target: str) -> Optional[Tuple[str, str]]:
++        entry = self.objects.get((objtype, target))
++        if entry is None and objtype == 'term':
++            # Prefer exact matches but retain case-insensitive glossary references.
++            target = target.lower()
++            for (kind, name), info in self.objects.items():
++                if kind == 'term' and name.lower() == target:
++                    return info
++        return entry
++
+     def _resolve_obj_xref(self, env: "BuildEnvironment", fromdocname: str,
+                           builder: "Builder", typ: str, target: str,
+                           node: pending_xref, contnode: Element) -> Element:
+         objtypes = self.objtypes_for_role(typ) or []
+         for objtype in objtypes:
+-            if (objtype, target) in self.objects:
+-                docname, labelid = self.objects[objtype, target]
+-                break
+-        else:
+-            docname, labelid = '', ''
+-        if not docname:
+-            return None
+-        return make_refnode(builder, fromdocname, docname,
+-                            labelid, contnode)
++            entry = self._lookup_object(objtype, target)
++            if entry is not None:
++                docname, labelid = entry
++                return make_refnode(builder, fromdocname, docname, labelid, contnode)
++        return None
+ 
+     def resolve_any_xref(self, env: "BuildEnvironment", fromdocname: str,
+                          builder: "Builder", target: str, node: pending_xref,
+@@ -951,11 +956,9 @@ class StandardDomain(Domain):
+                 results.append(('std:' + role, res))
+         # all others
+         for objtype in self.object_types:
+-            key = (objtype, target)
+-            if objtype == 'term':
+-                key = (objtype, ltarget)
+-            if key in self.objects:
+-                docname, labelid = self.objects[key]
++            entry = self._lookup_object(objtype, target)
++            if entry is not None:
++                docname, labelid = entry
+                 results.append(('std:' + self.role_for_objtype(objtype),
+                                 make_refnode(builder, fromdocname, docname,
+                                              labelid, contnode)))
+diff --git a/sphinx/environment/__init__.py b/sphinx/environment/__init__.py
+index c8735461d..6f79785e7 100644
+--- a/sphinx/environment/__init__.py
++++ b/sphinx/environment/__init__.py
+@@ -61,7 +61,7 @@ default_settings = {
+ 
+ # This is increased every time an environment attribute is added
+ # or changed to properly invalidate pickle files.
+-ENV_VERSION = 56
++ENV_VERSION = 57
+ 
+ # config status
+ CONFIG_OK = 1
+diff --git a/sphinx/ext/intersphinx.py b/sphinx/ext/intersphinx.py
+index 02f605bac..c5b5451d6 100644
+--- a/sphinx/ext/intersphinx.py
++++ b/sphinx/ext/intersphinx.py
+@@ -304,9 +304,16 @@ def missing_reference(app: Sphinx, env: BuildEnvironment, node: Element, contnod
+                     to_try.append((inventories.named_inventory[setname], full_qualified_name))
+     for inventory, target in to_try:
+         for objtype in objtypes:
+-            if objtype not in inventory or target not in inventory[objtype]:
++            objects = inventory.get(objtype, {})
++            entry = objects.get(target)
++            if entry is None and objtype == 'std:term':
++                # Older inventories store glossary terms with lowercase names.
++                lower_target = target.lower()
++                entry = next((info for name, info in objects.items()
++                              if name.lower() == lower_target), None)
++            if entry is None:
+                 continue
+-            proj, version, uri, dispname = inventory[objtype][target]
++            proj, version, uri, dispname = entry
+             if '://' not in uri and node.get('refdoc'):
+                 # get correct path in case of subdirectories
+                 uri = path.join(relative_path(node['refdoc'], '.'), uri)

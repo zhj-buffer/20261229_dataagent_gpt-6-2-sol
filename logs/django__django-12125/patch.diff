@@ -1,0 +1,127 @@
+diff --git a/django/db/migrations/serializer.py b/django/db/migrations/serializer.py
+index 7d226955d5..ffbc9dbaf3 100644
+--- a/django/db/migrations/serializer.py
++++ b/django/db/migrations/serializer.py
+@@ -8,6 +8,7 @@ import math
+ import re
+ import types
+ import uuid
++from importlib import import_module
+ 
+ from django.conf import SettingsReference
+ from django.db import models
+@@ -91,6 +92,20 @@ class DeconstructableSerializer(BaseSerializer):
+     @staticmethod
+     def _serialize_path(path):
+         module, name = path.rsplit(".", 1)
++        # A deconstruction path may include one or more enclosing classes.
++        while True:
++            try:
++                import_module(module)
++            except ModuleNotFoundError as e:
++                # Don't mask missing dependencies of an importable module.
++                if not e.name or (e.name != module and not module.startswith(e.name + '.')):
++                    raise
++                module, separator, parent = module.rpartition('.')
++                if not separator:
++                    raise
++                name = '%s.%s' % (parent, name)
++            else:
++                break
+         if module == "django.db.models":
+             imports = {"from django.db import models"}
+             name = "models.%s" % name
+@@ -269,7 +284,7 @@ class TypeSerializer(BaseSerializer):
+             if module == builtins.__name__:
+                 return self.value.__name__, set()
+             else:
+-                return "%s.%s" % (module, self.value.__name__), {"import %s" % module}
++                return "%s.%s" % (module, self.value.__qualname__), {"import %s" % module}
+ 
+ 
+ class UUIDSerializer(BaseSerializer):
+diff --git a/docs/topics/migrations.txt b/docs/topics/migrations.txt
+index 514323a1f4..8b1f9b70fb 100644
+--- a/docs/topics/migrations.txt
++++ b/docs/topics/migrations.txt
+@@ -706,12 +706,12 @@ Django can serialize the following:
+ - Any Django field
+ - Any function or method reference (e.g. ``datetime.datetime.today``) (must be in module's top-level scope)
+ - Unbound methods used from within the class body
+-- Any class reference (must be in module's top-level scope)
++- Any class reference that can be reached from the module's top-level scope
+ - Anything with a custom ``deconstruct()`` method (:ref:`see below <custom-deconstruct-method>`)
+ 
+ Django cannot serialize:
+ 
+-- Nested classes
++- Classes defined inside functions
+ - Arbitrary class instances (e.g. ``MyClass(4.3, 5.7)``)
+ - Lambdas
+ 
+@@ -752,8 +752,8 @@ a ``deconstruct()`` method. It takes no arguments, and should return a tuple
+ of three things ``(path, args, kwargs)``:
+ 
+ * ``path`` should be the Python path to the class, with the class name included
+-  as the last part (for example, ``myapp.custom_things.MyClass``). If your
+-  class is not available at the top level of a module it is not serializable.
++  as the last part (for example, ``myapp.custom_things.MyClass``). The class
++  must be accessible from the module's top-level scope.
+ 
+ * ``args`` should be a list of positional arguments to pass to your class'
+   ``__init__`` method. Everything in this list should itself be serializable.
+diff --git a/tests/migrations/test_writer.py b/tests/migrations/test_writer.py
+index ca924f35ec..f8fe954816 100644
+--- a/tests/migrations/test_writer.py
++++ b/tests/migrations/test_writer.py
+@@ -188,6 +188,14 @@ class WriterTests(SimpleTestCase):
+         A = 1
+         B = 2
+ 
++    class FieldContainer:
++        class NestedField(models.CharField):
++            pass
++
++    class DeconstructibleInstances:
++        def deconstruct(self):
++            return ('DeconstructibleInstances', [], {})
++
+     def safe_exec(self, string, value=None):
+         d = {}
+         try:
+@@ -450,6 +458,14 @@ class WriterTests(SimpleTestCase):
+             ("models.TextField(blank=True, null=True)", {'from django.db import models'})
+         )
+ 
++    def test_serialize_nested_field(self):
++        field = self.FieldContainer.NestedField(max_length=20)
++        self.assertSerializedResultEqual(field, (
++            'migrations.test_writer.WriterTests.FieldContainer.NestedField(max_length=20)',
++            {'import migrations.test_writer'},
++        ))
++        self.assertSerializedFieldEqual(field)
++
+     def test_serialize_settings(self):
+         self.assertSerializedEqual(SettingsReference(settings.AUTH_USER_MODEL, "AUTH_USER_MODEL"))
+         self.assertSerializedResultEqual(
+@@ -726,12 +742,14 @@ class WriterTests(SimpleTestCase):
+         # Yes, it doesn't make sense to use a class as a default for a
+         # CharField. It does make sense for custom fields though, for example
+         # an enumfield that takes the enum class as an argument.
+-        class DeconstructibleInstances:
+-            def deconstruct(self):
+-                return ('DeconstructibleInstances', [], {})
+-
+-        string = MigrationWriter.serialize(models.CharField(default=DeconstructibleInstances))[0]
+-        self.assertEqual(string, "models.CharField(default=migrations.test_writer.DeconstructibleInstances)")
++        for klass in (self.DeconstructibleInstances, self.NestedEnum):
++            with self.subTest(klass=klass):
++                field = models.CharField(default=klass)
++                self.assertSerializedResultEqual(field, (
++                    'models.CharField(default=migrations.test_writer.WriterTests.%s)' % klass.__name__,
++                    {'from django.db import models', 'import migrations.test_writer'},
++                ))
++                self.assertIs(self.serialize_round_trip(field).default, klass)
+ 
+     def test_register_serializer(self):
+         class ComplexSerializer(BaseSerializer):

@@ -1,0 +1,49 @@
+diff --git a/django/db/models/expressions.py b/django/db/models/expressions.py
+index d913658291..b1e6261897 100644
+--- a/django/db/models/expressions.py
++++ b/django/db/models/expressions.py
+@@ -442,23 +442,34 @@ class CombinedExpression(SQLiteNumericMixin, Expression):
+     def set_source_expressions(self, exprs):
+         self.lhs, self.rhs = exprs
+ 
++    def _operand_types(self):
++        for operand in (self.lhs, self.rhs):
++            try:
++                yield operand.output_field.get_internal_type()
++            except FieldError:
++                yield None
++
++    def _is_temporal_subtraction(self, lhs_type, rhs_type):
++        return (
++            self.connector == self.SUB and
++            lhs_type in {'DateField', 'DateTimeField', 'TimeField'} and
++            lhs_type == rhs_type
++        )
++
++    def _resolve_output_field(self):
++        if self.connector == self.SUB and self._is_temporal_subtraction(*self._operand_types()):
++            return fields.DurationField()
++        return super()._resolve_output_field()
++
+     def as_sql(self, compiler, connection):
+-        try:
+-            lhs_type = self.lhs.output_field.get_internal_type()
+-        except FieldError:
+-            lhs_type = None
+-        try:
+-            rhs_type = self.rhs.output_field.get_internal_type()
+-        except FieldError:
+-            rhs_type = None
++        lhs_type, rhs_type = self._operand_types()
+         if (
+             not connection.features.has_native_duration_field and
+             'DurationField' in {lhs_type, rhs_type} and
+             lhs_type != rhs_type
+         ):
+             return DurationExpression(self.lhs, self.connector, self.rhs).as_sql(compiler, connection)
+-        datetime_fields = {'DateField', 'DateTimeField', 'TimeField'}
+-        if self.connector == self.SUB and lhs_type in datetime_fields and lhs_type == rhs_type:
++        if self._is_temporal_subtraction(lhs_type, rhs_type):
+             return TemporalSubtraction(self.lhs, self.rhs).as_sql(compiler, connection)
+         expressions = []
+         expression_params = []

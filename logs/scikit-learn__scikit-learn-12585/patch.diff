@@ -1,0 +1,19 @@
+diff --git a/sklearn/base.py b/sklearn/base.py
+index 56ffb18bf..24d31cd15 100644
+--- a/sklearn/base.py
++++ b/sklearn/base.py
+@@ -48,9 +48,13 @@ def clone(estimator, safe=True):
+     # XXX: not handling dictionaries
+     if estimator_type in (list, tuple, set, frozenset):
+         return estimator_type([clone(e, safe=safe) for e in estimator])
+-    elif not hasattr(estimator, 'get_params'):
++    elif isinstance(estimator, type) or not hasattr(estimator, 'get_params'):
+         if not safe:
+             return copy.deepcopy(estimator)
++        elif isinstance(estimator, type):
++            raise TypeError("Cannot clone object. "
++                            "You should provide an instance of "
++                            "scikit-learn estimator instead of a class.")
+         else:
+             raise TypeError("Cannot clone object '%s' (type %s): "
+                             "it does not seem to be a scikit-learn estimator "

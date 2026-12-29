@@ -1,0 +1,85 @@
+diff --git a/doc/src/modules/polys/basics.rst b/doc/src/modules/polys/basics.rst
+index 5b5a4e1635..44d67e52fc 100644
+--- a/doc/src/modules/polys/basics.rst
++++ b/doc/src/modules/polys/basics.rst
+@@ -530,17 +530,17 @@ The lcm is connected with the gcd and one can be computed using the other::
+ Square-free factorization
+ -------------------------
+ 
+-The square-free factorization of a univariate polynomial is the product of all
+-factors (not necessarily irreducible) of degree 1, 2 etc.::
++The square-free factorization groups irreducible factors of a univariate
++polynomial by their multiplicity. The product of the factors in each group
++is square-free, but need not be irreducible::
+ 
+     >>> f = 2*x**2 + 5*x**3 + 4*x**4 + x**5
+ 
+-    >>> sqf_list(f)
+-    (1, [(x + 2, 1), (x, 2), (x + 1, 2)])
++    >>> print(sqf_list(f))
++    (1, [(x + 2, 1), (x**2 + x, 2)])
+ 
+-    >>> sqf(f)
+-     2        2
+-    x *(x + 1) *(x + 2)
++    >>> print(sqf(f))
++    (x + 2)*(x**2 + x)**2
+ 
+ Factorization
+ -------------
+diff --git a/sympy/polys/polytools.py b/sympy/polys/polytools.py
+index c9e77a901f..b190dd9937 100644
+--- a/sympy/polys/polytools.py
++++ b/sympy/polys/polytools.py
+@@ -5950,6 +5950,20 @@ def _symbolic_factor_list(expr, opt, method):
+ 
+                 factors.append((_factors_product(other), exp))
+ 
++    if method == 'sqf':
++        # The factors of each multiplicity may come from different arguments.
++        grouped = {}
++        remaining = []
++        for f, k in factors:
++            if f.is_Poly and sympify(k).is_integer:
++                if k in grouped:
++                    grouped[k] = grouped[k].mul(f)
++                else:
++                    grouped[k] = f
++            else:
++                remaining.append((f, k))
++        factors = remaining + [(f, k) for k, f in grouped.items()]
++
+     return coeff, factors
+ 
+ 
+diff --git a/sympy/polys/tests/test_polytools.py b/sympy/polys/tests/test_polytools.py
+index 82e5f4d6dd..f39287f220 100644
+--- a/sympy/polys/tests/test_polytools.py
++++ b/sympy/polys/tests/test_polytools.py
+@@ -2330,6 +2330,17 @@ def test_sqf():
+     assert sqf(f) == (x + 1)**40000000000
+     assert sqf_list(f) == (1, [(x + 1, 40000000000)])
+ 
++    f = (x**2 + 1)*(x - 1)**2*(x - 2)**3*(x - 3)**3
++    g = x**2 - 5*x + 6
++    assert sqf_list(f) == sqf_list(f.expand()) == (
++        1, [(x**2 + 1, 1), (x - 1, 2), (g, 3)])
++    assert sqf(f) == (x**2 + 1)*(x - 1)**2*g**3
++    assert sqf_list(f/(x + 1)**3/(x + 2)**3, frac=True) == (
++        1, [(x**2 + 1, 1), (x - 1, 2), (g, 3)], [(x**2 + 3*x + 2, 3)])
++
++    f = (x + 1)**20000000000*(x + 2)**20000000000
++    assert sqf_list(f, polys=True) == (1, [(Poly(x**2 + 3*x + 2), 20000000000)])
++
+ 
+ def test_factor():
+     f = x**5 - x**3 - x**2 + 1
+@@ -3273,7 +3284,7 @@ def test_to_rational_coeffs():
+ def test_factor_terms():
+     # issue 7067
+     assert factor_list(x*(x + y)) == (1, [(x, 1), (x + y, 1)])
+-    assert sqf_list(x*(x + y)) == (1, [(x, 1), (x + y, 1)])
++    assert sqf_list(x*(x + y)) == (1, [(x**2 + x*y, 1)])
+ 
+ 
+ def test_as_list():

@@ -1,0 +1,49 @@
+diff --git a/astropy/io/ascii/rst.py b/astropy/io/ascii/rst.py
+index abdeba8ef..bf91cb095 100755
+--- a/astropy/io/ascii/rst.py
++++ b/astropy/io/ascii/rst.py
+@@ -27,10 +27,18 @@ class SimpleRSTHeader(FixedWidthHeader):
+ 
+ 
+ class SimpleRSTData(FixedWidthData):
+-    start_line = 3
+     end_line = -1
+     splitter_class = FixedWidthTwoLineDataSplitter
+ 
++    def write(self, lines):
++        table_start = len(lines)
++        super().write(lines)
++        border = lines[table_start + len(self.header_rows)]
++        if self.header_rows:
++            lines.insert(table_start, border)
++        lines.append(border)
++        return lines
++
+ 
+ class RST(FixedWidth):
+     """reStructuredText simple format table.
+@@ -46,6 +54,10 @@ class RST(FixedWidth):
+           2    4.5  Worlds
+         ==== ===== ======
+ 
++    Use ``header_rows`` to specify which column attributes appear above the
++    data, for example ``header_rows=["name", "unit"]``. The default is
++    ``["name"]``.
++
+     Currently there is no support for reading tables which utilize continuation lines,
+     or for ones which define column spans through the use of an additional
+     line of dashes in the header.
+@@ -57,10 +69,6 @@ class RST(FixedWidth):
+     data_class = SimpleRSTData
+     header_class = SimpleRSTHeader
+ 
+-    def __init__(self):
+-        super().__init__(delimiter_pad=None, bookend=False)
+-
+-    def write(self, lines):
+-        lines = super().write(lines)
+-        lines = [lines[1]] + lines + [lines[1]]
+-        return lines
++    def __init__(self, header_rows=None):
++        super().__init__(delimiter_pad=None, bookend=False, header_rows=header_rows)
++        self.data.start_line = self.header.start_line + len(self.header.header_rows) + 1

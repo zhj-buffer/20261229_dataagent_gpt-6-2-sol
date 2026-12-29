@@ -1,0 +1,62 @@
+diff --git a/sphinx/pycode/ast.py b/sphinx/pycode/ast.py
+index 9bafff11c..2c239463a 100644
+--- a/sphinx/pycode/ast.py
++++ b/sphinx/pycode/ast.py
+@@ -166,17 +166,27 @@ class _UnparseVisitor(ast.NodeVisitor):
+         return "{" + ", ".join(self.visit(e) for e in node.elts) + "}"
+ 
+     def visit_Subscript(self, node: ast.Subscript) -> str:
+-        return "%s[%s]" % (self.visit(node.value), self.visit(node.slice))
++        index = node.slice  # type: ast.AST
++        if isinstance(index, ast.Index):  # for Python < 3.9
++            index = index.value
++        if isinstance(index, ast.Tuple):
++            slice_repr = self.visit_Tuple(index, parenthesize=False)
++        else:
++            slice_repr = self.visit(index)
++        return "%s[%s]" % (self.visit(node.value), slice_repr)
+ 
+     def visit_UnaryOp(self, node: ast.UnaryOp) -> str:
+         return "%s %s" % (self.visit(node.op), self.visit(node.operand))
+ 
+-    def visit_Tuple(self, node: ast.Tuple) -> str:
+-        if node.elts:
+-            return ", ".join(self.visit(e) for e in node.elts)
+-        else:
++    def visit_Tuple(self, node: ast.Tuple, parenthesize: bool = True) -> str:
++        if not node.elts:
+             return "()"
+ 
++        items = ", ".join(self.visit(e) for e in node.elts)
++        if len(node.elts) == 1:
++            items += ","
++        return "(%s)" % items if parenthesize else items
++
+     if sys.version_info >= (3, 6):
+         def visit_Constant(self, node: ast.Constant) -> str:
+             if node.value is Ellipsis:
+diff --git a/tests/test_pycode_ast.py b/tests/test_pycode_ast.py
+index 9b12d24d5..26b00dd94 100644
+--- a/tests/test_pycode_ast.py
++++ b/tests/test_pycode_ast.py
+@@ -33,6 +33,8 @@ from sphinx.pycode import ast
+     ("...", "..."),                             # Ellipsis
+     ("a // b", "a // b"),                       # FloorDiv
+     ("Tuple[int, int]", "Tuple[int, int]"),     # Index, Subscript
++    ("items[1,]", "items[1,]"),                 # Singleton tuple index
++    ("items[()]", "items[()]"),                 # Empty tuple index
+     ("~ 1", "~ 1"),                             # Invert
+     ("lambda x, y: x + y",
+      "lambda x, y: ..."),                       # Lambda
+@@ -53,7 +55,10 @@ from sphinx.pycode import ast
+     ("+ a", "+ a"),                             # UAdd
+     ("- 1", "- 1"),                             # UnaryOp
+     ("- a", "- a"),                             # USub
+-    ("(1, 2, 3)", "1, 2, 3"),                   # Tuple
++    ("(1, 2, 3)", "(1, 2, 3)"),                 # Tuple
++    ("(1,)", "(1,)"),                           # Tuple (singleton)
++    ("f((1, 2), (3,))", "f((1, 2), (3,))"),     # Tuples in a call
++    ("((1, 2), ())", "((1, 2), ())"),           # Nested tuples
+     ("()", "()"),                               # Tuple (empty)
+ ])
+ def test_unparse(source, expected):

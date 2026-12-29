@@ -1,0 +1,66 @@
+diff --git a/django/db/models/base.py b/django/db/models/base.py
+index 844c01e95e..03bf40d2f4 100644
+--- a/django/db/models/base.py
++++ b/django/db/models/base.py
+@@ -569,7 +569,15 @@ class Model(metaclass=ModelBase):
+         return getattr(self, meta.pk.attname)
+ 
+     def _set_pk_val(self, value):
+-        return setattr(self, self._meta.pk.attname, value)
++        if value is None and self._meta.parents:
++            # Reset the other table keys as well, so that saving a copy
++            # doesn't update any of its original parent rows.
++            for field in self._meta.concrete_fields:
++                if field == self._meta.pk:
++                    continue
++                if field.primary_key or (field.remote_field and field.remote_field.parent_link):
++                    setattr(self, field.attname, None)
++        setattr(self, self._meta.pk.attname, value)
+ 
+     pk = property(_get_pk_val, _set_pk_val)
+ 
+@@ -803,9 +811,14 @@ class Model(metaclass=ModelBase):
+         meta = cls._meta
+         inserted = False
+         for parent, field in meta.parents.items():
+-            # Make sure the link fields are synced between parent and self.
+-            if (field and getattr(self, parent._meta.pk.attname) is None and
+-                    getattr(self, field.attname) is not None):
++            # A new child can specify an existing parent by its link alone.
++            # For a saved child whose primary key is a parent link, don't
++            # restore a cleared parent key from the old link.
++            if (
++                field and (self._state.adding or not field.primary_key) and
++                getattr(self, parent._meta.pk.attname) is None and
++                getattr(self, field.attname) is not None
++            ):
+                 setattr(self, parent._meta.pk.attname, getattr(self, field.attname))
+             parent_inserted = self._save_parents(cls=parent, using=using, update_fields=update_fields)
+             updated = self._save_table(
+diff --git a/docs/topics/db/queries.txt b/docs/topics/db/queries.txt
+index 79f38084fa..9b35929542 100644
+--- a/docs/topics/db/queries.txt
++++ b/docs/topics/db/queries.txt
+@@ -962,8 +962,8 @@ simplest case, you can set ``pk`` to ``None``. Using our blog example::
+     blog.pk = None
+     blog.save() # blog.pk == 2
+ 
+-Things get more complicated if you use inheritance. Consider a subclass of
+-``Blog``::
++Setting ``pk`` to ``None`` also works with multi-table inheritance. Consider a
++subclass of ``Blog``::
+ 
+     class ThemeBlog(Blog):
+         theme = models.CharField(max_length=200)
+@@ -971,10 +971,9 @@ Things get more complicated if you use inheritance. Consider a subclass of
+     django_blog = ThemeBlog(name='Django', tagline='Django is easy', theme='python')
+     django_blog.save() # django_blog.pk == 3
+ 
+-Due to how inheritance works, you have to set both ``pk`` and ``id`` to None::
++Set ``pk`` to ``None`` to copy both the parent and child rows::
+ 
+     django_blog.pk = None
+-    django_blog.id = None
+     django_blog.save() # django_blog.pk == 4
+ 
+ This process doesn't copy relations that aren't part of the model's database

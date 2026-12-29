@@ -1,0 +1,39 @@
+diff --git a/astropy/io/fits/diff.py b/astropy/io/fits/diff.py
+index 100cdf1b8..83b760a54 100644
+--- a/astropy/io/fits/diff.py
++++ b/astropy/io/fits/diff.py
+@@ -1449,16 +1449,25 @@ class TableDataDiff(_BaseDiff):
+                 arrb.dtype, np.floating
+             ):
+                 diffs = where_not_allclose(arra, arrb, rtol=self.rtol, atol=self.atol)
+-            elif "P" in col.format:
+-                diffs = (
+-                    [
+-                        idx
+-                        for idx in range(len(arra))
+-                        if not np.allclose(
+-                            arra[idx], arrb[idx], rtol=self.rtol, atol=self.atol
++            elif col.format.format in ("P", "Q"):
++                # Compare each VLA row separately, without broadcasting.
++                differing_rows = []
++                for idx, (a, b) in enumerate(zip(arra, arrb)):
++                    if a.shape != b.shape:
++                        differing_rows.append(idx)
++                        continue
++
++                    if col.format.p_format == "A" or (
++                        a.dtype.kind in "biu" and self.rtol == self.atol == 0
++                    ):
++                        equal = np.array_equal(a, b)
++                    else:
++                        equal = np.allclose(
++                            a, b, rtol=self.rtol, atol=self.atol, equal_nan=True
+                         )
+-                    ],
+-                )
++                    if not equal:
++                        differing_rows.append(idx)
++                diffs = (differing_rows,)
+             else:
+                 diffs = np.where(arra != arrb)
+ 

@@ -1,0 +1,48 @@
+diff --git a/lib/matplotlib/figure.py b/lib/matplotlib/figure.py
+index dab2bc4a5a..93d350c8be 100644
+--- a/lib/matplotlib/figure.py
++++ b/lib/matplotlib/figure.py
+@@ -1568,8 +1568,8 @@ default: %(va)s
+         wspace, hspace : float, default: None
+             The amount of width/height reserved for space between subfigures,
+             expressed as a fraction of the average subfigure width/height.
+-            If not given, the values will be inferred from a figure or
+-            rcParams when necessary.
++            If not given, there is no spacing unless a layout engine
++            supplies it.
+ 
+         width_ratios : array-like of length *ncols*, optional
+             Defines the relative widths of the columns. Each column gets a
+@@ -1581,15 +1581,30 @@ default: %(va)s
+             relative height of ``height_ratios[i] / sum(height_ratios)``.
+             If not given, all rows will have the same height.
+         """
++        # Constrained layout positions the subfigures at draw time. Otherwise,
++        # use the spacing directly, without subplot margins in the parent.
++        manual_spacing = (not self.get_constrained_layout()
++                          and (wspace is not None or hspace is not None))
++        grid_kw = {}
++        if manual_spacing:
++            grid_kw = dict(left=0, right=1, bottom=0, top=1)
++            wspace = 0 if wspace is None else wspace
++            hspace = 0 if hspace is None else hspace
+         gs = GridSpec(nrows=nrows, ncols=ncols, figure=self,
+                       wspace=wspace, hspace=hspace,
+                       width_ratios=width_ratios,
+-                      height_ratios=height_ratios)
++                      height_ratios=height_ratios, **grid_kw)
++        if manual_spacing:
++            bottoms, tops, lefts, rights = gs.get_grid_positions(self)
+ 
+         sfarr = np.empty((nrows, ncols), dtype=object)
+         for i in range(ncols):
+             for j in range(nrows):
+-                sfarr[j, i] = self.add_subfigure(gs[j, i], **kwargs)
++                sf = self.add_subfigure(gs[j, i], **kwargs)
++                if manual_spacing:
++                    sf._redo_transform_rel_fig(Bbox.from_extents(
++                        lefts[i], bottoms[j], rights[i], tops[j]))
++                sfarr[j, i] = sf
+ 
+         if squeeze:
+             # Discarding unneeded dimensions that equal 1.  If we only have one

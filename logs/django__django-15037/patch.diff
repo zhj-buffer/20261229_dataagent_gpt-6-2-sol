@@ -1,0 +1,121 @@
+diff --git a/django/core/management/commands/inspectdb.py b/django/core/management/commands/inspectdb.py
+index f9b4bfb477..7b7467f427 100644
+--- a/django/core/management/commands/inspectdb.py
++++ b/django/core/management/commands/inspectdb.py
+@@ -1,5 +1,6 @@
+ import keyword
+ import re
++from functools import lru_cache
+ 
+ from django.core.management.base import BaseCommand, CommandError
+ from django.db import DEFAULT_DB_ALIAS, connections
+@@ -44,6 +45,27 @@ class Command(BaseCommand):
+             return re.sub(r'[^a-zA-Z0-9]', '', table_name.title())
+ 
+         with connection.cursor() as cursor:
++            @lru_cache(maxsize=None)
++            def get_primary_key_column(table_name):
++                return connection.introspection.get_primary_key_column(cursor, table_name)
++
++            @lru_cache(maxsize=None)
++            def get_table_fields(table_name):
++                try:
++                    relations = connection.introspection.get_relations(cursor, table_name)
++                except NotImplementedError:
++                    relations = {}
++                description = connection.introspection.get_table_description(cursor, table_name)
++                return relations, description
++
++            @lru_cache(maxsize=None)
++            def get_column_to_field_name(table_name):
++                relations, description = get_table_fields(table_name)
++                return {
++                    row.name: name
++                    for row, name, _, _ in self.normalize_column_names(description, relations)
++                }
++
+             yield "# This is an auto-generated Django model module."
+             yield "# You'll have to do the following manually to clean this up:"
+             yield "#   * Rearrange models' order"
+@@ -70,20 +92,21 @@ class Command(BaseCommand):
+                     if not table_name_filter(table_name):
+                         continue
+                 try:
+-                    try:
+-                        relations = connection.introspection.get_relations(cursor, table_name)
+-                    except NotImplementedError:
+-                        relations = {}
++                    relations, table_description = get_table_fields(table_name)
+                     try:
+                         constraints = connection.introspection.get_constraints(cursor, table_name)
+                     except NotImplementedError:
+                         constraints = {}
+-                    primary_key_column = connection.introspection.get_primary_key_column(cursor, table_name)
++                    primary_key_column = get_primary_key_column(table_name)
+                     unique_columns = [
+                         c['columns'][0] for c in constraints.values()
+                         if c['unique'] and len(c['columns']) == 1
+                     ]
+-                    table_description = connection.introspection.get_table_description(cursor, table_name)
++                    to_fields = {
++                        column: get_column_to_field_name(ref_table)[ref_column]
++                        for column, (ref_column, ref_table) in relations.items()
++                        if ref_column != get_primary_key_column(ref_table)
++                    }
+                 except Exception as e:
+                     yield "# Unable to inspect table '%s'" % table_name
+                     yield "# The error was: %s" % e
+@@ -93,20 +116,11 @@ class Command(BaseCommand):
+                 yield ''
+                 yield 'class %s(models.Model):' % table2model(table_name)
+                 known_models.append(table2model(table_name))
+-                used_column_names = []  # Holds column names used in the table so far
+                 column_to_field_name = {}  # Maps column names to names of model fields
+-                for row in table_description:
+-                    comment_notes = []  # Holds Field notes, to be displayed in a Python comment.
+-                    extra_params = {}  # Holds Field parameters such as 'db_column'.
++                fields = self.normalize_column_names(table_description, relations)
++                for row, att_name, extra_params, comment_notes in fields:
+                     column_name = row.name
+                     is_relation = column_name in relations
+-
+-                    att_name, params, notes = self.normalize_col_name(
+-                        column_name, used_column_names, is_relation)
+-                    extra_params.update(params)
+-                    comment_notes.extend(notes)
+-
+-                    used_column_names.append(att_name)
+                     column_to_field_name[column_name] = att_name
+ 
+                     # Add primary_key and unique, if necessary.
+@@ -120,10 +134,10 @@ class Command(BaseCommand):
+                             rel_type = 'OneToOneField'
+                         else:
+                             rel_type = 'ForeignKey'
+-                        rel_to = (
+-                            "self" if relations[column_name][1] == table_name
+-                            else table2model(relations[column_name][1])
+-                        )
++                        if column_name in to_fields:
++                            extra_params['to_field'] = to_fields[column_name]
++                        _, ref_table = relations[column_name]
++                        rel_to = 'self' if ref_table == table_name else table2model(ref_table)
+                         if rel_to in known_models:
+                             field_type = '%s(%s' % (rel_type, rel_to)
+                         else:
+@@ -172,6 +186,15 @@ class Command(BaseCommand):
+                 is_partition = any(info.name == table_name and info.type == 'p' for info in table_info)
+                 yield from self.get_meta(table_name, constraints, column_to_field_name, is_view, is_partition)
+ 
++    def normalize_column_names(self, table_description, relations):
++        used_column_names = []
++        for row in table_description:
++            name, params, notes = self.normalize_col_name(
++                row.name, used_column_names, row.name in relations,
++            )
++            used_column_names.append(name)
++            yield row, name, params, notes
++
+     def normalize_col_name(self, col_name, used_column_names, is_relation):
+         """
+         Modify the column name to make it Python-compatible as a field name

@@ -1,0 +1,115 @@
+diff --git a/django/db/models/base.py b/django/db/models/base.py
+index 8ea6c05ef9..4fe2c6b9be 100644
+--- a/django/db/models/base.py
++++ b/django/db/models/base.py
+@@ -200,9 +200,9 @@ class ModelBase(type):
+             # Skip concrete parent classes.
+             if base != new_class and not base._meta.abstract:
+                 continue
+-            # Locate OneToOneField instances.
++            # Locate OneToOneField instances that are parent links.
+             for field in base._meta.local_fields:
+-                if isinstance(field, OneToOneField):
++                if isinstance(field, OneToOneField) and field.remote_field.parent_link:
+                     related = resolve_relation(new_class, field.remote_field.model)
+                     parent_links[make_model_tuple(related)] = field
+ 
+diff --git a/django/db/models/options.py b/django/db/models/options.py
+index a375f6ba1d..08c80bb6c8 100644
+--- a/django/db/models/options.py
++++ b/django/db/models/options.py
+@@ -5,7 +5,7 @@ from collections import defaultdict
+ 
+ from django.apps import apps
+ from django.conf import settings
+-from django.core.exceptions import FieldDoesNotExist, ImproperlyConfigured
++from django.core.exceptions import FieldDoesNotExist
+ from django.db import connections
+ from django.db.models import Manager
+ from django.db.models.fields import AutoField
+@@ -251,10 +251,6 @@ class Options:
+                     field = already_created[0]
+                 field.primary_key = True
+                 self.setup_pk(field)
+-                if not field.remote_field.parent_link:
+-                    raise ImproperlyConfigured(
+-                        'Add parent_link=True to %s.' % field,
+-                    )
+             else:
+                 auto = AutoField(verbose_name='ID', primary_key=True, auto_created=True)
+                 model.add_to_class('id', auto)
+diff --git a/tests/invalid_models_tests/test_models.py b/tests/invalid_models_tests/test_models.py
+index 60b89b6f2e..f3e6214d8b 100644
+--- a/tests/invalid_models_tests/test_models.py
++++ b/tests/invalid_models_tests/test_models.py
+@@ -3,7 +3,6 @@ import unittest
+ from django.conf import settings
+ from django.core.checks import Error, Warning
+ from django.core.checks.model_checks import _check_lazy_references
+-from django.core.exceptions import ImproperlyConfigured
+ from django.db import connection, connections, models
+ from django.db.models.functions import Lower
+ from django.db.models.signals import post_init
+@@ -1006,15 +1005,6 @@ class OtherModelTests(SimpleTestCase):
+ 
+         self.assertEqual(ShippingMethod.check(), [])
+ 
+-    def test_missing_parent_link(self):
+-        msg = 'Add parent_link=True to invalid_models_tests.ParkingLot.parent.'
+-        with self.assertRaisesMessage(ImproperlyConfigured, msg):
+-            class Place(models.Model):
+-                pass
+-
+-            class ParkingLot(Place):
+-                parent = models.OneToOneField(Place, models.CASCADE)
+-
+     def test_m2m_table_name_clash(self):
+         class Foo(models.Model):
+             bar = models.ManyToManyField('Bar', db_table='myapp_bar')
+diff --git a/tests/migrations/test_state.py b/tests/migrations/test_state.py
+index 267b75c811..ef198eb0b6 100644
+--- a/tests/migrations/test_state.py
++++ b/tests/migrations/test_state.py
+@@ -345,6 +345,7 @@ class StateTests(SimpleTestCase):
+                     'migrations.Tag',
+                     models.CASCADE,
+                     auto_created=True,
++                    parent_link=True,
+                     primary_key=True,
+                     to_field='id',
+                     serialize=False,
+diff --git a/tests/model_inheritance/tests.py b/tests/model_inheritance/tests.py
+index 5eef0f5bfa..9fa72dc5a6 100644
+--- a/tests/model_inheritance/tests.py
++++ b/tests/model_inheritance/tests.py
+@@ -158,6 +158,30 @@ class ModelInheritanceTests(TestCase):
+         m = MixinModel()
+         self.assertEqual(m.other_attr, 1)
+ 
++    @isolate_apps('model_inheritance')
++    def test_parent_link_with_one_to_one_field(self):
++        class Parent(models.Model):
++            pass
++
++        class ExplicitParentLinkFirst(Parent):
++            parent_ptr = models.OneToOneField(Parent, models.CASCADE, parent_link=True, related_name='+')
++            other = models.OneToOneField(Parent, models.PROTECT, related_name='+')
++
++        class ExplicitParentLinkLast(Parent):
++            other = models.OneToOneField(Parent, models.PROTECT, related_name='+')
++            parent_ptr = models.OneToOneField(Parent, models.CASCADE, parent_link=True, related_name='+')
++
++        class ImplicitParentLink(Parent):
++            other = models.OneToOneField(Parent, models.PROTECT, related_name='+')
++
++        for model in (ExplicitParentLinkFirst, ExplicitParentLinkLast, ImplicitParentLink):
++            with self.subTest(model=model):
++                parent_link = model._meta.get_field('parent_ptr')
++                self.assertIs(model._meta.parents[Parent], parent_link)
++                self.assertIs(model._meta.pk, parent_link)
++                self.assertIs(parent_link.auto_created, model is ImplicitParentLink)
++                self.assertFalse(model._meta.get_field('other').primary_key)
++
+     @isolate_apps('model_inheritance')
+     def test_abstract_parent_link(self):
+         class A(models.Model):

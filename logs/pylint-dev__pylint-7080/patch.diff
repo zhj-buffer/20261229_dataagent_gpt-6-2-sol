@@ -1,0 +1,86 @@
+diff --git a/pylint/lint/expand_modules.py b/pylint/lint/expand_modules.py
+index 5cacc037..4e5254de 100755
+--- a/pylint/lint/expand_modules.py
++++ b/pylint/lint/expand_modules.py
+@@ -52,6 +52,7 @@ def _is_ignored_file(
+     ignore_list_re: list[Pattern[str]],
+     ignore_list_paths_re: list[Pattern[str]],
+ ) -> bool:
++    element = os.path.normpath(element)
+     basename = os.path.basename(element)
+     return (
+         basename in ignore_list
+@@ -65,6 +66,8 @@ def expand_modules(
+     ignore_list: list[str],
+     ignore_list_re: list[Pattern[str]],
+     ignore_list_paths_re: list[Pattern[str]],
++    *,
++    recursive: bool = False,
+ ) -> tuple[list[ModuleDescriptionDict], list[ErrorDescriptionDict]]:
+     """Take a list of files/modules/packages and return the list of tuple
+     (file, module name) which have to be actually checked.
+@@ -120,7 +123,11 @@ def expand_modules(
+         else:
+             is_namespace = modutils.is_namespace(spec)
+             is_directory = modutils.is_directory(spec)
+-        if not is_namespace:
++        # Recursive discovery may pass a package directory whose __init__.py
++        # matches an ignore-paths pattern even though the directory does not.
++        if not is_namespace and not (
++            recursive and _is_in_ignore_list_re(filepath, ignore_list_paths_re)
++        ):
+             result.append(
+                 {
+                     "path": filepath,
+@@ -140,9 +147,9 @@ def expand_modules(
+             ):
+                 if filepath == subfilepath:
+                     continue
+-                if _is_in_ignore_list_re(
+-                    os.path.basename(subfilepath), ignore_list_re
+-                ) or _is_in_ignore_list_re(subfilepath, ignore_list_paths_re):
++                if _is_ignored_file(
++                    subfilepath, ignore_list, ignore_list_re, ignore_list_paths_re
++                ):
+                     continue
+ 
+                 modpath = _modpath_from_file(
+diff --git a/pylint/lint/pylinter.py b/pylint/lint/pylinter.py
+index e2bbf061..019044b2 100755
+--- a/pylint/lint/pylinter.py
++++ b/pylint/lint/pylinter.py
+@@ -591,23 +591,18 @@ class PyLinter(
+             if os.path.isdir(something) and not os.path.isfile(
+                 os.path.join(something, "__init__.py")
+             ):
+-                skip_subtrees: list[str] = []
+-                for root, _, files in os.walk(something):
+-                    if any(root.startswith(s) for s in skip_subtrees):
+-                        # Skip subtree of already discovered package.
+-                        continue
+-
++                for root, dirs, files in os.walk(something):
+                     if _is_ignored_file(
+                         root,
+                         self.config.ignore,
+                         self.config.ignore_patterns,
+                         self.config.ignore_paths,
+                     ):
+-                        skip_subtrees.append(root)
++                        dirs.clear()
+                         continue
+ 
+                     if "__init__.py" in files:
+-                        skip_subtrees.append(root)
++                        dirs.clear()
+                         yield root
+                     else:
+                         yield from (
+@@ -776,6 +771,7 @@ class PyLinter(
+             self.config.ignore,
+             self.config.ignore_patterns,
+             self._ignore_paths,
++            recursive=self.config.recursive,
+         )
+         for error in errors:
+             message = modname = error["mod"]

@@ -1,0 +1,65 @@
+diff --git a/django/core/management/__init__.py b/django/core/management/__init__.py
+index 5f2e64761e..aaed785e0c 100644
+--- a/django/core/management/__init__.py
++++ b/django/core/management/__init__.py
+@@ -120,22 +120,47 @@ def call_command(command_name, *args, **options):
+     arg_options = {opt_mapping.get(key, key): value for key, value in options.items()}
+     parse_args = [str(a) for a in args]
+ 
+-    def get_actions(parser):
+-        # Parser actions and actions from sub-parser choices.
++    def get_parsers(parser):
++        yield parser
+         for opt in parser._actions:
+             if isinstance(opt, _SubParsersAction):
+-                for sub_opt in opt.choices.values():
+-                    yield from get_actions(sub_opt)
++                for subparser in dict.fromkeys(opt.choices.values()):
++                    yield from get_parsers(subparser)
++
++    parser_actions = []
++    for argument_parser in get_parsers(parser):
++        required_group_actions = {
++            action for group in argument_parser._mutually_exclusive_groups
++            if group.required for action in group._group_actions
++        }
++        for opt in argument_parser._actions:
++            if isinstance(opt, _SubParsersAction):
++                continue
++            parser_actions.append(opt)
++            # Pass keyword options needed for argparse's required argument and
++            # mutually exclusive group checks.
++            if not opt.option_strings or opt.dest not in arg_options or not (
++                opt.required or opt in required_group_actions
++            ):
++                continue
++            if any(
++                action is not opt and action.option_strings and action.dest == opt.dest
++                for action in argument_parser._actions
++            ):
++                raise TypeError(
++                    "Cannot pass the dest %r that matches multiple arguments via **options."
++                    % opt.dest
++                )
++            option = min(opt.option_strings)
++            if opt.nargs == 0:
++                parse_args.append(option)
+             else:
+-                yield opt
+-
+-    parser_actions = list(get_actions(parser))
+-    # Any required arguments which are passed in via **options must be passed
+-    # to parse_args().
+-    parse_args += [
+-        '{}={}'.format(min(opt.option_strings), arg_options[opt.dest])
+-        for opt in parser_actions if opt.required and opt.dest in options
+-    ]
++                value = arg_options[opt.dest]
++                if opt.nargs not in (None, '?') and isinstance(value, (list, tuple)):
++                    parse_args.append(option)
++                    parse_args.extend(str(item) for item in value)
++                else:
++                    parse_args.append('{}={}'.format(option, value))
+     defaults = parser.parse_args(args=parse_args)
+     defaults = dict(defaults._get_kwargs(), **arg_options)
+     # Raise an error if any unknown options were passed.

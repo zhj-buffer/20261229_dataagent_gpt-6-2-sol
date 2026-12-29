@@ -1,0 +1,18 @@
+diff --git a/sklearn/model_selection/_split.py b/sklearn/model_selection/_split.py
+index c49a3ce6a..bc461c593 100755
+--- a/sklearn/model_selection/_split.py
++++ b/sklearn/model_selection/_split.py
+@@ -1103,6 +1103,13 @@ class _RepeatedSplits(metaclass=ABCMeta):
+         self.random_state = random_state
+         self.cvargs = cvargs
+ 
++    def __repr__(self):
++        params = ['{}={!r}'.format(key, value)
++                  for key, value in sorted(self.cvargs.items())]
++        params.extend(['n_repeats={!r}'.format(self.n_repeats),
++                       'random_state={!r}'.format(self.random_state)])
++        return '{}({})'.format(type(self).__name__, ', '.join(params))
++
+     def split(self, X, y=None, groups=None):
+         """Generates indices to split data into training and test set.
+ 

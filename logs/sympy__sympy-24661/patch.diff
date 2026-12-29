@@ -1,0 +1,50 @@
+diff --git a/sympy/parsing/sympy_parser.py b/sympy/parsing/sympy_parser.py
+index 52711d1324..c99c98234d 100644
+--- a/sympy/parsing/sympy_parser.py
++++ b/sympy/parsing/sympy_parser.py
+@@ -1110,6 +1110,14 @@ class EvaluateFalseTransformer(ast.NodeTransformer):
+         ast.BitAnd: 'And',
+         ast.BitXor: 'Not',
+     }
++    relations = {
++        ast.Eq: 'Eq',
++        ast.NotEq: 'Ne',
++        ast.Lt: 'Lt',
++        ast.LtE: 'Le',
++        ast.Gt: 'Gt',
++        ast.GtE: 'Ge',
++    }
+     functions = (
+         'Abs', 'im', 're', 'sign', 'arg', 'conjugate',
+         'acos', 'acot', 'acsc', 'asec', 'asin', 'atan',
+@@ -1186,6 +1194,30 @@ def visit_BinOp(self, node):
+             return new_node
+         return node
+ 
++    def visit_Compare(self, node):
++        if any(type(op) not in self.relations for op in node.ops):
++            return self.generic_visit(node)
++
++        comparisons = []
++        left = self.visit(node.left)
++        for op, comparator in zip(node.ops, node.comparators):
++            right = self.visit(comparator)
++            comparisons.append(ast.Call(
++                func=ast.Name(id=self.relations[type(op)], ctx=ast.Load()),
++                args=[left, right],
++                keywords=[ast.keyword(arg='evaluate', value=ast.Constant(False))],
++            ))
++            left = right
++
++        if len(comparisons) == 1:
++            return comparisons[0]
++        # A comparison chain is a conjunction of adjacent comparisons.
++        return ast.Call(
++            func=ast.Name(id='And', ctx=ast.Load()),
++            args=comparisons,
++            keywords=[],
++        )
++
+     def visit_Call(self, node):
+         new_node = self.generic_visit(node)
+         if isinstance(node.func, ast.Name) and node.func.id in self.functions:

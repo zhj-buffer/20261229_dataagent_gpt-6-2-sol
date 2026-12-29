@@ -1,0 +1,21 @@
+diff --git a/xarray/core/dataarray.py b/xarray/core/dataarray.py
+index b0df8749..c9fcfa05 100755
+--- a/xarray/core/dataarray.py
++++ b/xarray/core/dataarray.py
+@@ -1961,7 +1961,15 @@ class DataArray(AbstractArray, DataWithCoords):
+         # pull variables out of datarray
+         data_dict = {}
+         for k in variables:
+-            data_dict[k] = self.sel({variable_dim: k}).squeeze(drop=True)
++            var = self.sel({variable_dim: k}, drop=True)
++            # Missing stack levels stand in for dimensions the variable did not have.
++            squeeze_dims = [
++                d
++                for d in var.dims
++                if var.sizes[d] == 1
++                and (d == dim or (d in idx.names and pd.isnull(var.get_index(d)[0])))
++            ]
++            data_dict[k] = var.squeeze(squeeze_dims, drop=True)
+ 
+         # unstacked dataset
+         return Dataset(data_dict)

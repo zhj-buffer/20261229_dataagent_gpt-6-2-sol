@@ -1,0 +1,51 @@
+diff --git a/sympy/sets/conditionset.py b/sympy/sets/conditionset.py
+index 118eda6f77..834bb42a45 100644
+--- a/sympy/sets/conditionset.py
++++ b/sympy/sets/conditionset.py
+@@ -240,11 +240,7 @@ def _eval_subs(self, old, new):
+             # the base set should be filtered and if new is not in
+             # the base set then this substitution is ignored
+             return self.func(sym, cond, base)
+-        cond = self.condition.subs(old, new)
+-        base = self.base_set.subs(old, new)
+-        if cond is S.true:
+-            return ConditionSet(new, Contains(new, base), base)
+-        return self.func(self.sym, cond, base)
++        return self.func(sym, cond.subs(old, new), base.subs(old, new))
+ 
+     def dummy_eq(self, other, symbol=None):
+         if not isinstance(other, self.func):
+diff --git a/sympy/sets/tests/test_conditionset.py b/sympy/sets/tests/test_conditionset.py
+index 0d4527a52c..e9cad1c085 100644
+--- a/sympy/sets/tests/test_conditionset.py
++++ b/sympy/sets/tests/test_conditionset.py
+@@ -1,7 +1,7 @@
+ from sympy.sets import (ConditionSet, Intersection, FiniteSet,
+     EmptySet, Union, Contains)
+ from sympy import (Symbol, Eq, S, Abs, sin, pi, Interval,
+-    And, Mod, oo, Function)
++    And, Mod, oo, Function, Lambda, Rational, asin, imageset)
+ from sympy.testing.pytest import raises, XFAIL, warns_deprecated_sympy
+ 
+ 
+@@ -125,11 +125,19 @@ def test_subs_CondSet():
+     assert ConditionSet(
+         n, n < x, Interval(0, oo)).subs(x, p) == Interval(0, oo)
+     assert ConditionSet(
+-        n, n < x, Interval(-oo, 0)).subs(x, p) == S.EmptySet
++        n, n < x, Interval(-oo, 0)).subs(x, p) == Interval(-oo, 0)
+     assert ConditionSet(f(x), f(x) < 1, {w, z}
+         ).subs(f(x), y) == ConditionSet(y, y < 1, {w, z})
+ 
+ 
++def test_subs_CondSet_imageset():
++    base = imageset(Lambda(z, 2*z*pi + asin(y)), S.Integers)
++    c = ConditionSet(x, Contains(y, Interval(-1, 1)), base)
++    value = Rational(1, 3)
++    assert c.subs(y, value) == base.subs(y, value)
++    assert c.subs(y, 2) is S.EmptySet
++
++
+ def test_subs_CondSet_tebr():
+     with warns_deprecated_sympy():
+         assert ConditionSet((x, y), {x + 1, x + y}, S.Reals) == \

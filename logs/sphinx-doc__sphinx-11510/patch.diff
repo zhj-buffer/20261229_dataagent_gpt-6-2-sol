@@ -1,0 +1,104 @@
+diff --git a/doc/extdev/appapi.rst b/doc/extdev/appapi.rst
+index 78e88b063..e2caeaacc 100644
+--- a/doc/extdev/appapi.rst
++++ b/doc/extdev/appapi.rst
+@@ -175,6 +175,8 @@ type for that event:
+          6. source-read(app, docname, source)
+          7. run source parsers: text -> docutils.document
+             - parsers can be added with the app.add_source_parser() API
++            - event.include-read(app, relative_path, parent_docname, content)
++              is emitted for reStructuredText includes as they are encountered
+          8. apply transforms based on priority: docutils.document -> docutils.document
+             - event.doctree-read(app, doctree) is called in the middle of transforms,
+               transforms come before/after this event depending on their priority.
+@@ -260,6 +262,24 @@ Here is a more detailed list of these events.
+ 
+    .. versionadded:: 0.5
+ 
++   To transform reStructuredText included by another document, use
++   :event:`include-read`.
++
++.. event:: include-read (app, relative_path, parent_docname, content)
++
++   Emitted when an :rst:dir:`include` directive inserts a file as
++   reStructuredText.  *relative_path* is a :class:`pathlib.Path` relative to
++   the source directory, and *parent_docname* is the name of the document
++   being parsed.  *content* is a single-element list containing the text
++   selected by the directive's options.  Replace that element to modify
++   the text before it is parsed.
++
++   This event is not emitted for Docutils standard includes (such as
++   ``<isonum.txt>``) or for includes using ``:literal:``, ``:code:``, or
++   ``:parser:``.
++
++   .. versionadded:: 7.2
++
+ .. event:: object-description-transform (app, domain, objtype, contentnode)
+ 
+    Emitted when an object description directive has run.  The *domain* and
+diff --git a/sphinx/directives/other.py b/sphinx/directives/other.py
+index 19f7c0a8d..8fdb22eec 100644
+--- a/sphinx/directives/other.py
++++ b/sphinx/directives/other.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import re
++from pathlib import Path
+ from typing import TYPE_CHECKING, Any, cast
+ 
+ from docutils import nodes
+@@ -8,6 +9,7 @@ from docutils.parsers.rst import directives
+ from docutils.parsers.rst.directives.admonitions import BaseAdmonition
+ from docutils.parsers.rst.directives.misc import Class
+ from docutils.parsers.rst.directives.misc import Include as BaseInclude
++from docutils.statemachine import string2lines
+ 
+ from sphinx import addnodes
+ from sphinx.domains.changeset import VersionChange  # noqa: F401  # for compatibility
+@@ -376,7 +378,32 @@ class Include(BaseInclude, SphinxDirective):
+         rel_filename, filename = self.env.relfn2path(self.arguments[0])
+         self.arguments[0] = filename
+         self.env.note_included(filename)
+-        return super().run()
++        if not self.env.events.listeners['include-read']:
++            return super().run()
++
++        # Let Docutils read and clip the file before intercepting the reST input.
++        insert_input = self.state_machine.insert_input
++
++        def include_input(lines: list[str], source: str) -> None:
++            # The end marker belongs to Docutils' circular-inclusion bookkeeping,
++            # not to the included text exposed to extensions.
++            marker = ['', f'.. end of inclusion from "{source}"']
++            has_marker = lines[-2:] == marker
++            text = '\n'.join(lines[:-2] if has_marker else lines)
++            content = [text]
++            self.env.events.emit('include-read', Path(rel_filename), self.env.docname, content)
++            if content[0] != text:
++                tab_width = self.options.get('tab-width', self.state.document.settings.tab_width)
++                lines = string2lines(content[0], tab_width, convert_whitespace=True)
++                if has_marker:
++                    lines += marker
++            insert_input(lines, source)
++
++        self.state_machine.insert_input = include_input
++        try:
++            return super().run()
++        finally:
++            self.state_machine.insert_input = insert_input
+ 
+ 
+ def setup(app: Sphinx) -> dict[str, Any]:
+diff --git a/sphinx/events.py b/sphinx/events.py
+index c3fdb37c1..dad33aa63 100644
+--- a/sphinx/events.py
++++ b/sphinx/events.py
+@@ -38,6 +38,7 @@ core_events = {
+     'env-before-read-docs': 'env, docnames',
+     'env-check-consistency': 'env',
+     'source-read': 'docname, source text',
++    'include-read': 'relative path, parent docname, source text',
+     'doctree-read': 'the doctree before being pickled',
+     'env-merge-info': 'env, read docnames, other env instance',
+     'missing-reference': 'env, node, contnode',

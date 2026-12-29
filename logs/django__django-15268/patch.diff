@@ -1,0 +1,129 @@
+diff --git a/django/db/migrations/operations/models.py b/django/db/migrations/operations/models.py
+index c120f5d32d..bade68dd74 100644
+--- a/django/db/migrations/operations/models.py
++++ b/django/db/migrations/operations/models.py
+@@ -521,6 +521,12 @@ class AlterTogetherOptionOperation(ModelOptionOperation):
+             )
+         )
+ 
++    def reduce(self, operation, app_label):
++        return super().reduce(operation, app_label) or (
++            isinstance(operation, AlterTogetherOptionOperation) and
++            self.option_name != operation.option_name
++        )
++
+     def describe(self):
+         return "Alter %s for %s (%s constraint(s))" % (self.option_name, self.name, len(self.option_value or ''))
+ 
+diff --git a/tests/migrations/test_autodetector.py b/tests/migrations/test_autodetector.py
+index d25b14cedb..bb37af24e3 100644
+--- a/tests/migrations/test_autodetector.py
++++ b/tests/migrations/test_autodetector.py
+@@ -1573,21 +1573,13 @@ class AutodetectorTests(TestCase):
+         self.assertOperationTypes(changes, 'otherapp', 0, [
+             'AlterUniqueTogether',
+             'AlterIndexTogether',
+-            'AlterUniqueTogether',
+-            'AlterIndexTogether',
+         ])
+         self.assertOperationAttributes(
+-            changes, 'otherapp', 0, 0, name='book', unique_together=set(),
+-        )
+-        self.assertOperationAttributes(
+-            changes, 'otherapp', 0, 1, name='book', index_together=set(),
+-        )
+-        self.assertOperationAttributes(
+-            changes, 'otherapp', 0, 2, name='book',
++            changes, 'otherapp', 0, 0, name='book',
+             unique_together={('title', 'author')},
+         )
+         self.assertOperationAttributes(
+-            changes, 'otherapp', 0, 3, name='book',
++            changes, 'otherapp', 0, 1, name='book',
+             index_together={('title', 'author')},
+         )
+ 
+@@ -1637,28 +1629,20 @@ class AutodetectorTests(TestCase):
+         # Right number/type of migrations?
+         self.assertNumberMigrations(changes, "otherapp", 1)
+         self.assertOperationTypes(changes, 'otherapp', 0, [
+-            'AlterUniqueTogether',
+-            'AlterIndexTogether',
+             'AlterUniqueTogether',
+             'AlterIndexTogether',
+             'RemoveField',
+         ])
+         self.assertOperationAttributes(
+-            changes, 'otherapp', 0, 0, name='book', unique_together=set(),
+-        )
+-        self.assertOperationAttributes(
+-            changes, 'otherapp', 0, 1, name='book', index_together=set(),
+-        )
+-        self.assertOperationAttributes(
+-            changes, 'otherapp', 0, 2, name='book',
++            changes, 'otherapp', 0, 0, name='book',
+             unique_together={('author', 'title')},
+         )
+         self.assertOperationAttributes(
+-            changes, 'otherapp', 0, 3, name='book',
++            changes, 'otherapp', 0, 1, name='book',
+             index_together={('author', 'title')},
+         )
+         self.assertOperationAttributes(
+-            changes, 'otherapp', 0, 4, model_name='book', name='newfield',
++            changes, 'otherapp', 0, 2, model_name='book', name='newfield',
+         )
+ 
+     def test_alter_field_and_foo_together(self):
+@@ -1744,21 +1728,13 @@ class AutodetectorTests(TestCase):
+             'RenameField',
+             'AlterUniqueTogether',
+             'AlterIndexTogether',
+-            'AlterUniqueTogether',
+-            'AlterIndexTogether',
+         ])
+         self.assertOperationAttributes(
+-            changes, 'otherapp', 0, 1, name='book', unique_together=set(),
+-        )
+-        self.assertOperationAttributes(
+-            changes, 'otherapp', 0, 2, name='book', index_together=set(),
+-        )
+-        self.assertOperationAttributes(
+-            changes, 'otherapp', 0, 3, name='book',
++            changes, 'otherapp', 0, 1, name='book',
+             unique_together={('title', 'newfield2')},
+         )
+         self.assertOperationAttributes(
+-            changes, 'otherapp', 0, 4, name='book',
++            changes, 'otherapp', 0, 2, name='book',
+             index_together={('title', 'newfield2')},
+         )
+ 
+diff --git a/tests/migrations/test_optimizer.py b/tests/migrations/test_optimizer.py
+index 0caaf66f9e..e571474dc2 100644
+--- a/tests/migrations/test_optimizer.py
++++ b/tests/migrations/test_optimizer.py
+@@ -212,6 +212,23 @@ class OptimizerTests(SimpleTestCase):
+             migrations.AlterIndexTogether("Foo", [["a", "c"]]),
+         )
+ 
++    def test_interleaved_alter_together(self):
++        remove_unique = migrations.AlterUniqueTogether('Foo', set())
++        remove_index = migrations.AlterIndexTogether('Foo', set())
++        add_unique = migrations.AlterUniqueTogether('Foo', {('a',)})
++        add_index = migrations.AlterIndexTogether('Foo', {('a',)})
++        self.assertOptimizesTo(
++            [remove_unique, remove_index, add_unique, add_index],
++            [add_unique, add_index],
++        )
++        self.assertDoesNotOptimize([
++            remove_unique,
++            remove_index,
++            migrations.AlterField('Foo', 'a', models.IntegerField()),
++            add_unique,
++            add_index,
++        ])
++
+     def test_alter_alter_owrt_model(self):
+         self._test_alter_alter_model(
+             migrations.AlterOrderWithRespectTo("Foo", "a"),

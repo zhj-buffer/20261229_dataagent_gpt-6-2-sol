@@ -1,0 +1,30 @@
+diff --git a/lib/matplotlib/figure.py b/lib/matplotlib/figure.py
+index c55864243a..86fb040b00 100755
+--- a/lib/matplotlib/figure.py
++++ b/lib/matplotlib/figure.py
+@@ -3020,6 +3020,10 @@ class Figure(FigureBase):
+         # re-attached to another.
+         state.pop("canvas")
+ 
++        # The new canvas will apply its own device pixel ratio.
++        if self.canvas.device_pixel_ratio != 1:
++            state['_unscaled_dpi'] = self._original_dpi
++
+         # Set cached renderer to None -- it can't be pickled.
+         state["_cachedRenderer"] = None
+ 
+@@ -3041,8 +3045,14 @@ class Figure(FigureBase):
+                 f"This figure was saved with matplotlib version {version} and "
+                 f"is unlikely to function correctly.")
+ 
++        unscaled_dpi = state.pop('_unscaled_dpi', None)
+         self.__dict__ = state
+ 
++        if unscaled_dpi is not None:
++            # Keep the shared transform in sync before attaching a canvas.
++            self._dpi = unscaled_dpi
++            self.dpi_scale_trans.clear().scale(unscaled_dpi)
++
+         # re-initialise some of the unstored state information
+         FigureCanvasBase(self)  # Set self.canvas.
+ 

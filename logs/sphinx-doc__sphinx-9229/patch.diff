@@ -1,0 +1,231 @@
+diff --git a/sphinx/ext/autodoc/__init__.py b/sphinx/ext/autodoc/__init__.py
+index 1f4c98284..764631676 100644
+--- a/sphinx/ext/autodoc/__init__.py
++++ b/sphinx/ext/autodoc/__init__.py
+@@ -1721,13 +1721,26 @@ class ClassDocumenter(DocstringSignatureMixin, ModuleLevelDocumenter):  # type:
+         tab_width = self.directive.state.document.settings.tab_width
+         return [prepare_docstring(docstring, ignore, tab_width) for docstring in docstrings]
+ 
++    def get_real_modname(self) -> str:
++        if self.doc_as_attr:
++            # An alias is documented where it is assigned, not where its target is defined.
++            return self.get_attr(self.parent, '__module__', None) or self.modname
++        return super().get_real_modname()
++
+     def add_content(self, more_content: Optional[StringList], no_docstring: bool = False
+                     ) -> None:
+         if self.doc_as_attr:
+-            try:
+-                more_content = StringList([_('alias of %s') % restify(self.object)], source='')
+-            except AttributeError:
+-                pass  # Invalid class object is passed.
++            key = ('.'.join(self.objpath[:-1]), self.objpath[-1])
++            if not self.analyzer or key not in self.analyzer.find_attr_docs():
++                try:
++                    alias = StringList([_('alias of %s') % restify(self.object)], source='')
++                except AttributeError:
++                    pass  # Invalid class object is passed.
++                else:
++                    if more_content:
++                        alias.append('', '')
++                        alias.extend(more_content)
++                    more_content = alias
+ 
+         super().add_content(more_content)
+ 
+@@ -1738,11 +1751,8 @@ class ClassDocumenter(DocstringSignatureMixin, ModuleLevelDocumenter):  # type:
+ 
+     def generate(self, more_content: Optional[StringList] = None, real_modname: str = None,
+                  check_module: bool = False, all_members: bool = False) -> None:
+-        # Do not pass real_modname and use the name from the __module__
+-        # attribute of the class.
+-        # If a class gets imported into the module real_modname
+-        # the analyzer won't find the source of the class, if
+-        # it looks in real_modname.
++        # Let get_real_modname() select the source for the class or alias rather
++        # than using the module from which it is being documented.
+         return super().generate(more_content=more_content,
+                                 check_module=check_module,
+                                 all_members=all_members)
+@@ -1796,8 +1806,14 @@ class GenericAliasMixin(DataDocumenterMixinBase):
+         return (inspect.isgenericalias(self.object) or
+                 super().should_suppress_directive_header())
+ 
+-    def update_content(self, more_content: StringList) -> None:
++    def get_doc(self, ignore: int = None) -> Optional[List[List[str]]]:
+         if inspect.isgenericalias(self.object):
++            # The target's docstring does not document the alias itself.
++            return []
++        return super().get_doc(ignore)  # type: ignore
++
++    def update_content(self, more_content: StringList) -> None:
++        if inspect.isgenericalias(self.object) and not self.get_doc():
+             more_content.append(_('alias of %s') % restify(self.object), '')
+             more_content.append('', '')
+ 
+diff --git a/tests/roots/test-ext-autodoc/target/classes.py b/tests/roots/test-ext-autodoc/target/classes.py
+index a3b4c6477..8af391626 100644
+--- a/tests/roots/test-ext-autodoc/target/classes.py
++++ b/tests/roots/test-ext-autodoc/target/classes.py
+@@ -1,4 +1,5 @@
+ from inspect import Parameter, Signature
++from pathlib import Path
+ from typing import List, Union
+ 
+ 
+@@ -30,3 +31,9 @@ class Quux(List[Union[int, float]]):
+ 
+ 
+ Alias = Foo
++
++DocumentedAlias = Path
++"""Documentation for the alias.
++
++This alias refers to a class in another module.
++"""
+diff --git a/tests/test_ext_autodoc.py b/tests/test_ext_autodoc.py
+index 4c16886b3..37535e233 100644
+--- a/tests/test_ext_autodoc.py
++++ b/tests/test_ext_autodoc.py
+@@ -1908,52 +1908,29 @@ def test_autodoc_GenericAlias(app):
+     options = {"members": None,
+                "undoc-members": None}
+     actual = do_autodoc(app, 'module', 'target.genericalias', options)
+-    if sys.version_info < (3, 7):
+-        assert list(actual) == [
+-            '',
+-            '.. py:module:: target.genericalias',
+-            '',
+-            '',
+-            '.. py:class:: Class()',
+-            '   :module: target.genericalias',
+-            '',
+-            '',
+-            '   .. py:attribute:: Class.T',
+-            '      :module: target.genericalias',
+-            '',
+-            '      alias of :class:`~typing.List`\\ [:class:`int`]',
+-            '',
+-            '.. py:attribute:: T',
+-            '   :module: target.genericalias',
+-            '',
+-            '   alias of :class:`~typing.List`\\ [:class:`int`]',
+-        ]
+-    else:
+-        assert list(actual) == [
+-            '',
+-            '.. py:module:: target.genericalias',
+-            '',
+-            '',
+-            '.. py:class:: Class()',
+-            '   :module: target.genericalias',
+-            '',
+-            '',
+-            '   .. py:attribute:: Class.T',
+-            '      :module: target.genericalias',
+-            '',
+-            '      A list of int',
+-            '',
+-            '      alias of :class:`~typing.List`\\ [:class:`int`]',
+-            '',
+-            '',
+-            '.. py:data:: T',
+-            '   :module: target.genericalias',
+-            '',
+-            '   A list of int',
+-            '',
+-            '   alias of :class:`~typing.List`\\ [:class:`int`]',
+-            '',
+-        ]
++    # On Python 3.6, typing.List[int] is a class, not a GenericAlias.
++    directive = 'attribute' if sys.version_info < (3, 7) else 'data'
++    assert list(actual) == [
++        '',
++        '.. py:module:: target.genericalias',
++        '',
++        '',
++        '.. py:class:: Class()',
++        '   :module: target.genericalias',
++        '',
++        '',
++        '   .. py:attribute:: Class.T',
++        '      :module: target.genericalias',
++        '',
++        '      A list of int',
++        '',
++        '',
++        f'.. py:{directive}:: T',
++        '   :module: target.genericalias',
++        '',
++        '   A list of int',
++        '',
++    ]
+ 
+ 
+ @pytest.mark.sphinx('html', testroot='ext-autodoc')
+diff --git a/tests/test_ext_autodoc_autoattribute.py b/tests/test_ext_autodoc_autoattribute.py
+index 5e7220234..173fcf0fc 100644
+--- a/tests/test_ext_autodoc_autoattribute.py
++++ b/tests/test_ext_autodoc_autoattribute.py
+@@ -156,8 +156,6 @@ def test_autoattribute_GenericAlias(app):
+             '',
+             '   A list of int',
+             '',
+-            '   alias of :class:`~typing.List`\\ [:class:`int`]',
+-            '',
+         ]
+ 
+ 
+diff --git a/tests/test_ext_autodoc_autoclass.py b/tests/test_ext_autodoc_autoclass.py
+index 096dc9397..16238dbcc 100644
+--- a/tests/test_ext_autodoc_autoclass.py
++++ b/tests/test_ext_autodoc_autoclass.py
+@@ -327,3 +327,18 @@ def test_class_alias(app):
+         '',
+         '   alias of :class:`target.classes.Foo`',
+     ]
++
++
++@pytest.mark.sphinx('html', testroot='ext-autodoc')
++def test_documented_class_alias(app):
++    actual = do_autodoc(app, 'class', 'target.classes.DocumentedAlias')
++    assert list(actual) == [
++        '',
++        '.. py:attribute:: DocumentedAlias',
++        '   :module: target.classes',
++        '',
++        '   Documentation for the alias.',
++        '',
++        '   This alias refers to a class in another module.',
++        '',
++    ]
+diff --git a/tests/test_ext_autodoc_autodata.py b/tests/test_ext_autodoc_autodata.py
+index d01e45fc1..eefc0da6f 100644
+--- a/tests/test_ext_autodoc_autodata.py
++++ b/tests/test_ext_autodoc_autodata.py
+@@ -96,11 +96,23 @@ def test_autodata_GenericAlias(app):
+             '',
+             '   A list of int',
+             '',
+-            '   alias of :class:`~typing.List`\\ [:class:`int`]',
+-            '',
+         ]
+ 
+ 
++@pytest.mark.skipif(sys.version_info < (3, 7), reason='python 3.7+ is required.')
++@pytest.mark.sphinx('html', testroot='ext-autodoc')
++def test_autodata_undocumented_GenericAlias(app):
++    actual = do_autodoc(app, 'data', 'target.genericalias.C')
++    assert list(actual) == [
++        '',
++        '.. py:data:: C',
++        '   :module: target.genericalias',
++        '',
++        '   alias of :class:`~typing.Callable`\\ [[:class:`int`], :obj:`None`]',
++        '',
++    ]
++
++
+ @pytest.mark.sphinx('html', testroot='ext-autodoc')
+ def test_autodata_NewType(app):
+     actual = do_autodoc(app, 'data', 'target.typevar.T6')

@@ -1,0 +1,129 @@
+diff --git a/django/core/management/commands/makemigrations.py b/django/core/management/commands/makemigrations.py
+index 2e97d9064b..9507e53ba2 100644
+--- a/django/core/management/commands/makemigrations.py
++++ b/django/core/management/commands/makemigrations.py
+@@ -103,14 +103,14 @@ class Command(BaseCommand):
+         self.written_files = []
+         self.verbosity = options["verbosity"]
+         self.interactive = options["interactive"]
+-        self.dry_run = options["dry_run"]
++        check_changes = options["check_changes"]
++        self.dry_run = options["dry_run"] or check_changes
+         self.merge = options["merge"]
+         self.empty = options["empty"]
+         self.migration_name = options["name"]
+         if self.migration_name and not self.migration_name.isidentifier():
+             raise CommandError("The migration name must be a valid Python identifier.")
+         self.include_header = options["include_header"]
+-        check_changes = options["check_changes"]
+         self.scriptable = options["scriptable"]
+         self.update = options["update"]
+         # If logs and prompts are diverted to stderr, remove the ERROR style.
+@@ -190,7 +190,9 @@ class Command(BaseCommand):
+         if self.merge and conflicts:
+             return self.handle_merge(loader, conflicts)
+ 
+-        if self.interactive:
++        if check_changes:
++            questioner = MigrationQuestioner(specified_apps=app_labels)
++        elif self.interactive:
+             questioner = InteractiveMigrationQuestioner(
+                 specified_apps=app_labels,
+                 dry_run=self.dry_run,
+@@ -247,13 +249,12 @@ class Command(BaseCommand):
+                         )
+                 else:
+                     self.log("No changes detected")
++        elif check_changes:
++            sys.exit(1)
++        elif self.update:
++            self.write_to_last_migration_files(changes)
+         else:
+-            if self.update:
+-                self.write_to_last_migration_files(changes)
+-            else:
+-                self.write_migration_files(changes)
+-            if check_changes:
+-                sys.exit(1)
++            self.write_migration_files(changes)
+ 
+     def write_to_last_migration_files(self, changes):
+         loader = MigrationLoader(connections[DEFAULT_DB_ALIAS])
+diff --git a/docs/ref/django-admin.txt b/docs/ref/django-admin.txt
+index af27e0afb5..d97cd57ffb 100644
+--- a/docs/ref/django-admin.txt
++++ b/docs/ref/django-admin.txt
+@@ -823,7 +823,8 @@ Generate migration files without Django version and timestamp header.
+ .. django-admin-option:: --check
+ 
+ Makes ``makemigrations`` exit with a non-zero status when model changes without
+-migrations are detected.
++migrations are detected, without writing migration files. Use
++:option:`makemigrations --dry-run` to see which migrations would be created.
+ 
+ .. django-admin-option:: --scriptable
+ 
+diff --git a/tests/migrations/test_commands.py b/tests/migrations/test_commands.py
+index 9900c7a35d..d1ffb88780 100644
+--- a/tests/migrations/test_commands.py
++++ b/tests/migrations/test_commands.py
+@@ -2388,18 +2388,53 @@ class MakeMigrationsTests(MigrationTestBase):
+ 
+     def test_makemigrations_check(self):
+         """
+-        makemigrations --check should exit with a non-zero status when
+-        there are changes to an app requiring migrations.
+-        """
+-        with self.temporary_migration_module():
+-            with self.assertRaises(SystemExit):
+-                call_command("makemigrations", "--check", "migrations", verbosity=0)
++        makemigrations --check exits with a non-zero status if there are
++        missing migrations, without writing them.
++        """
++        for options in ([], ["--update"]):
++            with self.subTest(options=options):
++                with self.temporary_migration_module() as migration_dir:
++                    with self.assertRaises(SystemExit) as cm:
++                        call_command(
++                            "makemigrations",
++                            "--check",
++                            "migrations",
++                            *options,
++                            verbosity=0,
++                        )
++                    self.assertEqual(cm.exception.code, 1)
++                    self.assertFalse(os.path.exists(migration_dir))
+ 
+         with self.temporary_migration_module(
+             module="migrations.test_migrations_no_changes"
+         ):
+             call_command("makemigrations", "--check", "migrations", verbosity=0)
+ 
++    def test_makemigrations_check_missing_default(self):
++        class SillyModel(models.Model):
++            silly_field = models.BooleanField(default=False)
++            silly_date = models.DateField()
++
++            class Meta:
++                app_label = "migrations"
++
++        for options in ([], ["--noinput"]):
++            with self.subTest(options=options):
++                with self.temporary_migration_module(
++                    module="migrations.test_migrations_no_default"
++                ):
++                    with mock.patch("builtins.input") as mocked_input:
++                        with self.assertRaises(SystemExit) as cm:
++                            call_command(
++                                "makemigrations",
++                                "--check",
++                                "migrations",
++                                *options,
++                                verbosity=0,
++                            )
++                    self.assertEqual(cm.exception.code, 1)
++                    mocked_input.assert_not_called()
++
+     def test_makemigrations_migration_path_output(self):
+         """
+         makemigrations should print the relative paths to the migrations unless

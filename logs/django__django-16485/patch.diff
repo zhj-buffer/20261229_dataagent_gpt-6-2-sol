@@ -1,0 +1,18 @@
+diff --git a/django/template/defaultfilters.py b/django/template/defaultfilters.py
+index 23c3a08c67..fbf13c975f 100644
+--- a/django/template/defaultfilters.py
++++ b/django/template/defaultfilters.py
+@@ -168,11 +168,11 @@ def floatformat(text, arg=-1):
+     except (ValueError, OverflowError, InvalidOperation):
+         return input_val
+ 
+-    if not m and p < 0:
++    if not d or (not m and p < 0):
+         return mark_safe(
+             formats.number_format(
+                 "%d" % (int(d)),
+-                0,
++                max(p, 0),
+                 use_l10n=use_l10n,
+                 force_grouping=force_grouping,
+             )

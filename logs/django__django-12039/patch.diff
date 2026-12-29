@@ -1,0 +1,42 @@
+diff --git a/django/db/backends/ddl_references.py b/django/db/backends/ddl_references.py
+index 44e49806f8..5c4547faa7 100644
+--- a/django/db/backends/ddl_references.py
++++ b/django/db/backends/ddl_references.py
+@@ -81,14 +81,16 @@ class Columns(TableColumns):
+         self.col_suffixes = col_suffixes
+         super().__init__(table, columns)
+ 
+-    def __str__(self):
+-        def col_str(column, idx):
+-            try:
+-                return self.quote_name(column) + self.col_suffixes[idx]
+-            except IndexError:
+-                return self.quote_name(column)
++    def _column_suffix(self, idx):
++        if idx < len(self.col_suffixes) and self.col_suffixes[idx]:
++            return ' ' + self.col_suffixes[idx]
++        return ''
+ 
+-        return ', '.join(col_str(column, idx) for idx, column in enumerate(self.columns))
++    def __str__(self):
++        return ', '.join(
++            self.quote_name(column) + self._column_suffix(idx)
++            for idx, column in enumerate(self.columns)
++        )
+ 
+ 
+ class IndexName(TableColumns):
+@@ -112,12 +114,7 @@ class IndexColumns(Columns):
+         def col_str(column, idx):
+             # Index.__init__() guarantees that self.opclasses is the same
+             # length as self.columns.
+-            col = '{} {}'.format(self.quote_name(column), self.opclasses[idx])
+-            try:
+-                col = '{} {}'.format(col, self.col_suffixes[idx])
+-            except IndexError:
+-                pass
+-            return col
++            return '{} {}{}'.format(self.quote_name(column), self.opclasses[idx], self._column_suffix(idx))
+ 
+         return ', '.join(col_str(column, idx) for idx, column in enumerate(self.columns))
+ 

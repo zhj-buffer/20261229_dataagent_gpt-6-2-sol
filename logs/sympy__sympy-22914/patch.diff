@@ -1,0 +1,27 @@
+diff --git a/sympy/printing/lambdarepr.py b/sympy/printing/lambdarepr.py
+index a13ad8ed78..f7da8236a1 100644
+--- a/sympy/printing/lambdarepr.py
++++ b/sympy/printing/lambdarepr.py
+@@ -157,6 +157,9 @@ def _print_ITE(self, expr):
+         from sympy.functions.elementary.piecewise import Piecewise
+         return self._print(expr.rewrite(Piecewise))
+ 
++    # Keep the elementwise Piecewise rewrite instead of using Python builtins.
++    _print_Min = _print_Max = _print_ITE
++
+     def blacklisted(self, expr):
+         raise TypeError("numexpr cannot be used with %s" %
+                         expr.__class__.__name__)
+diff --git a/sympy/printing/pycode.py b/sympy/printing/pycode.py
+index 3a72ab606c..76936f9e4b 100644
+--- a/sympy/printing/pycode.py
++++ b/sympy/printing/pycode.py
+@@ -18,6 +18,8 @@
+ 
+ _known_functions = {
+     'Abs': 'abs',
++    'Max': 'max',
++    'Min': 'min',
+ }
+ _known_functions_math = {
+     'acos': 'acos',

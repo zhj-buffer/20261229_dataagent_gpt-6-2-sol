@@ -1,0 +1,32 @@
+diff --git a/django/utils/functional.py b/django/utils/functional.py
+index 6d38f932f9..2e05d7f404 100644
+--- a/django/utils/functional.py
++++ b/django/utils/functional.py
+@@ -171,6 +171,14 @@ def lazy(func, *resultclasses):
+         def __hash__(self):
+             return hash(self.__cast())
+ 
++        def __add__(self, other):
++            if isinstance(other, Promise):
++                other = other.__cast()
++            return self.__cast() + other
++
++        def __radd__(self, other):
++            return other + self.__cast()
++
+         def __mod__(self, rhs):
+             if self._delegate_text:
+                 return str(self) % rhs
+diff --git a/django/utils/safestring.py b/django/utils/safestring.py
+index a484f678e2..2842b0b8de 100644
+--- a/django/utils/safestring.py
++++ b/django/utils/safestring.py
+@@ -28,6 +28,8 @@ class SafeString(str, SafeData):
+         Concatenating a safe string with another safe bytestring or
+         safe string is safe. Otherwise, the result is no longer safe.
+         """
++        if not isinstance(rhs, str):
++            return NotImplemented
+         t = super().__add__(rhs)
+         if isinstance(rhs, SafeData):
+             return SafeString(t)

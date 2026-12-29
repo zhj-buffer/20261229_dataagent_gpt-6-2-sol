@@ -1,0 +1,28 @@
+diff --git a/sphinx/ext/autodoc/__init__.py b/sphinx/ext/autodoc/__init__.py
+index a255c0691..12aac503d 100644
+--- a/sphinx/ext/autodoc/__init__.py
++++ b/sphinx/ext/autodoc/__init__.py
+@@ -1651,8 +1651,8 @@ class ClassDocumenter(DocstringSignatureMixin, ModuleLevelDocumenter):  # type:
+ 
+         # add inheritance info, if wanted
+         if not self.doc_as_attr and self.options.show_inheritance:
+-            if hasattr(self.object, '__orig_bases__') and len(self.object.__orig_bases__):
+-                # A subclass of generic types
++            if self.object.__dict__.get('__orig_bases__'):
++                # Use original bases only if they belong to this class.
+                 # refs: PEP-560 <https://www.python.org/dev/peps/pep-0560/>
+                 bases = list(self.object.__orig_bases__)
+             elif hasattr(self.object, '__bases__') and len(self.object.__bases__):
+diff --git a/sphinx/ext/autodoc/mock.py b/sphinx/ext/autodoc/mock.py
+index b562f47fd..fdc34fdb3 100644
+--- a/sphinx/ext/autodoc/mock.py
++++ b/sphinx/ext/autodoc/mock.py
+@@ -40,7 +40,7 @@ class _MockObject:
+         return super().__new__(cls)
+ 
+     def __init__(self, *args: Any, **kwargs: Any) -> None:
+-        self.__qualname__ = ''
++        self.__qualname__ = type(self).__qualname__
+ 
+     def __len__(self) -> int:
+         return 0

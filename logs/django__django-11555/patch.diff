@@ -1,0 +1,80 @@
+diff --git a/django/db/models/sql/compiler.py b/django/db/models/sql/compiler.py
+index eaccc96d7d..24de2e316c 100644
+--- a/django/db/models/sql/compiler.py
++++ b/django/db/models/sql/compiler.py
+@@ -1,13 +1,16 @@
+ import collections
+ import re
+ import warnings
++from copy import copy
+ from itertools import chain
+ 
+ from django.core.exceptions import EmptyResultSet, FieldError
+ from django.db.models.constants import LOOKUP_SEP
+-from django.db.models.expressions import OrderBy, Random, RawSQL, Ref, Value
++from django.db.models.expressions import (
++    F, OrderBy, OuterRef, Random, RawSQL, Ref, ResolvedOuterRef, Value,
++)
+ from django.db.models.functions import Cast
+-from django.db.models.query_utils import QueryWrapper, select_related_descend
++from django.db.models.query_utils import Q, QueryWrapper, select_related_descend
+ from django.db.models.sql.constants import (
+     CURSOR, GET_ITERATOR_CHUNK_SIZE, MULTI, NO_RESULTS, ORDER_DIR, SINGLE,
+ )
+@@ -698,7 +701,7 @@ class SQLCompiler:
+         return result, params
+ 
+     def find_ordering_name(self, name, opts, alias=None, default_order='ASC',
+-                           already_seen=None):
++                           already_seen=None, prefix=''):
+         """
+         Return the table alias (the name might be ambiguous, the alias will
+         not be) and column name for ordering by the given 'name' parameter.
+@@ -721,13 +724,45 @@ class SQLCompiler:
+             already_seen.add(join_tuple)
+ 
+             results = []
++            prefix += name + LOOKUP_SEP
+             for item in opts.ordering:
+-                results.extend(self.find_ordering_name(item, opts, alias,
+-                                                       order, already_seen))
++                if hasattr(item, 'resolve_expression'):
++                    if isinstance(item, Value):
++                        item = Cast(item, item.output_field)
++                    if not isinstance(item, OrderBy):
++                        item = item.asc()
++                    item = self._prefix_ordering_references(item, prefix)
++                    if descending:
++                        item.reverse_ordering()
++                    results.append((item, False))
++                else:
++                    results.extend(self.find_ordering_name(
++                        item, opts, alias, order, already_seen, prefix,
++                    ))
+             return results
+         targets, alias, _ = self.query.trim_joins(targets, joins, path)
+         return [(OrderBy(transform_function(t, alias), descending=descending), False) for t in targets]
+ 
++    def _prefix_ordering_references(self, expression, prefix):
++        """Scope related model ordering to its path without modifying it."""
++        if isinstance(expression, F) and not isinstance(expression, (OuterRef, ResolvedOuterRef)):
++            expression = copy(expression)
++            expression.name = prefix + expression.name
++        elif isinstance(expression, Q):
++            expression = copy(expression)
++            expression.children = [
++                (prefix + child[0], self._prefix_ordering_references(child[1], prefix))
++                if isinstance(child, tuple) else self._prefix_ordering_references(child, prefix)
++                for child in expression.children
++            ]
++        elif hasattr(expression, 'get_source_expressions'):
++            expression = expression.copy()
++            expression.set_source_expressions([
++                self._prefix_ordering_references(source, prefix)
++                for source in expression.get_source_expressions()
++            ])
++        return expression
++
+     def _setup_joins(self, pieces, opts, alias):
+         """
+         Helper method for get_order_by() and get_distinct().

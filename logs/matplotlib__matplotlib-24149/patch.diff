@@ -1,0 +1,17 @@
+diff --git a/lib/matplotlib/axes/_axes.py b/lib/matplotlib/axes/_axes.py
+index fdac0f3560..9b6d7d1d02 100755
+--- a/lib/matplotlib/axes/_axes.py
++++ b/lib/matplotlib/axes/_axes.py
+@@ -2195,9 +2195,9 @@ class Axes(_AxesBase):
+             dx = [convert(x0 + ddx) - x for ddx in dx]
+             if delist:
+                 dx = dx[0]
+-        except (ValueError, TypeError, AttributeError):
+-            # if the above fails (for any reason) just fallback to what
+-            # we do by default and convert dx by itself.
++        except (ValueError, TypeError, AttributeError, StopIteration):
++            # If the above fails (e.g. there are no finite positions),
++            # fall back to converting dx by itself.
+             dx = convert(dx)
+         return dx
+ 

@@ -1,0 +1,122 @@
+diff --git a/django/db/models/query.py b/django/db/models/query.py
+index 387deca527..aade23bb30 100644
+--- a/django/db/models/query.py
++++ b/django/db/models/query.py
+@@ -526,7 +526,8 @@ class QuerySet:
+ 
+     def bulk_update(self, objs, fields, batch_size=None):
+         """
+-        Update the given fields in each of the given objects in the database.
++        Update the given fields in each of the given objects in the database
++        and return the number of rows matched.
+         """
+         if batch_size is not None and batch_size < 0:
+             raise ValueError('Batch size must be a positive integer.')
+@@ -541,7 +542,7 @@ class QuerySet:
+         if any(f.primary_key for f in fields):
+             raise ValueError('bulk_update() cannot be used with primary key fields.')
+         if not objs:
+-            return
++            return 0
+         # PK is used twice in the resulting update query, once in the filter
+         # and once in the WHEN. Each field will also have one CAST.
+         max_batch_size = connections[self.db].ops.bulk_batch_size(['pk', 'pk'] + fields, objs)
+@@ -563,9 +564,11 @@ class QuerySet:
+                     case_statement = Cast(case_statement, output_field=field)
+                 update_kwargs[field.attname] = case_statement
+             updates.append(([obj.pk for obj in batch_objs], update_kwargs))
++        rows_updated = 0
+         with transaction.atomic(using=self.db, savepoint=False):
+             for pks, update_kwargs in updates:
+-                self.filter(pk__in=pks).update(**update_kwargs)
++                rows_updated += self.filter(pk__in=pks).update(**update_kwargs)
++        return rows_updated
+     bulk_update.alters_data = True
+ 
+     def get_or_create(self, defaults=None, **kwargs):
+diff --git a/docs/ref/models/querysets.txt b/docs/ref/models/querysets.txt
+index 5dc7a6b5bc..e3fbd3461a 100644
+--- a/docs/ref/models/querysets.txt
++++ b/docs/ref/models/querysets.txt
+@@ -2221,7 +2221,7 @@ normally supports it).
+ .. method:: bulk_update(objs, fields, batch_size=None)
+ 
+ This method efficiently updates the given fields on the provided model
+-instances, generally with one query::
++instances, generally with one query, and returns the number of rows matched::
+ 
+     >>> objs = [
+     ...    Entry.objects.create(headline='Entry 1'),
+@@ -2230,6 +2230,7 @@ instances, generally with one query::
+     >>> objs[0].headline = 'This is entry 1'
+     >>> objs[1].headline = 'This is entry 2'
+     >>> Entry.objects.bulk_update(objs, ['headline'])
++    2
+ 
+ :meth:`.QuerySet.update` is used to save the changes, so this is more efficient
+ than iterating through the list of models and calling ``save()`` on each of
+@@ -2246,11 +2247,18 @@ them, but it has a few caveats:
+   extra query per ancestor.
+ * When an individual batch contains duplicates, only the first instance in that
+   batch will result in an update.
++* The return value is the sum of the rows matched in each batch. It may be
++  lower than the number of objects passed in if a batch contains duplicates
++  or some rows are missing from the database.
+ 
+ The ``batch_size`` parameter controls how many objects are saved in a single
+ query. The default is to update all objects in one batch, except for SQLite
+ and Oracle which have restrictions on the number of variables used in a query.
+ 
++.. versionchanged:: 4.0
++
++    The number of rows matched is now returned.
++
+ ``count()``
+ ~~~~~~~~~~~
+ 
+diff --git a/docs/releases/4.0.txt b/docs/releases/4.0.txt
+index 9b57a524aa..dc9efbfe1f 100644
+--- a/docs/releases/4.0.txt
++++ b/docs/releases/4.0.txt
+@@ -249,6 +249,8 @@ Migrations
+ Models
+ ~~~~~~
+ 
++* :meth:`.QuerySet.bulk_update` now returns the number of rows matched.
++
+ * New :meth:`QuerySet.contains(obj) <.QuerySet.contains>` method returns
+   whether the queryset contains the given object. This tries to perform the
+   query in the simplest and fastest way possible.
+diff --git a/tests/queries/test_bulk_update.py b/tests/queries/test_bulk_update.py
+index be794df718..15743727b9 100644
+--- a/tests/queries/test_bulk_update.py
++++ b/tests/queries/test_bulk_update.py
+@@ -52,7 +52,18 @@ class BulkUpdateNoteTests(TestCase):
+ 
+     def test_batch_size(self):
+         with self.assertNumQueries(len(self.notes)):
+-            Note.objects.bulk_update(self.notes, fields=['note'], batch_size=1)
++            rows_updated = Note.objects.bulk_update(self.notes, fields=['note'], batch_size=1)
++        self.assertEqual(rows_updated, len(self.notes))
++
++    def test_missing_objects(self):
++        missing_note = self.notes[0]
++        Note.objects.filter(pk=missing_note.pk).delete()
++        self.assertEqual(Note.objects.bulk_update(self.notes, ['note']), len(self.notes) - 1)
++
++    def test_duplicate_objects(self):
++        notes = [self.notes[0], self.notes[0]]
++        self.assertEqual(Note.objects.bulk_update(notes, ['note']), 1)
++        self.assertEqual(Note.objects.bulk_update(notes, ['note'], batch_size=1), 2)
+ 
+     def test_unsaved_models(self):
+         objs = self.notes + [Note(note='test', misc='test')]
+@@ -125,7 +136,7 @@ class BulkUpdateTests(TestCase):
+ 
+     def test_empty_objects(self):
+         with self.assertNumQueries(0):
+-            Note.objects.bulk_update([], ['note'])
++            self.assertEqual(Note.objects.bulk_update([], ['note']), 0)
+ 
+     def test_large_batch(self):
+         Note.objects.bulk_create([

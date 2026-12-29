@@ -1,0 +1,80 @@
+diff --git a/sympy/concrete/summations.py b/sympy/concrete/summations.py
+index 372487664..35a1445dc 100755
+--- a/sympy/concrete/summations.py
++++ b/sympy/concrete/summations.py
+@@ -855,7 +855,19 @@ def eval_sum(f, limits):
+     if a == b:
+         return f.subs(i, a)
+     if isinstance(f, Piecewise):
+-        if not any(i in arg.args[1].free_symbols for arg in f.args):
++        # A condition can become unconditional over the summation range.
++        # Check each conjunct on either half-line starting at a bound.
++        if (a.is_integer and b.is_integer and (b - a + 1).is_nonnegative
++                and any(i in arg.cond.free_symbols for arg in f.args)):
++            offset = Dummy(nonnegative=True)
++            for k, (expr, cond) in enumerate(f.args):
++                if i in cond.free_symbols and all(
++                        c.subs(i, a + offset) is S.true or
++                        c.subs(i, b - offset) is S.true
++                        for c in And.make_args(cond)):
++                    return eval_sum(Piecewise(*(f.args[:k] + ((expr, True),))),
++                                    limits)
++        if not any(i in arg.cond.free_symbols for arg in f.args):
+             # Piecewise conditions do not depend on the dummy summation variable,
+             # therefore we can fold:     Sum(Piecewise((e, c), ...), limits)
+             #                        --> Piecewise((Sum(e, limits), c), ...)
+diff --git a/sympy/concrete/tests/test_sums_products.py b/sympy/concrete/tests/test_sums_products.py
+index 1e3a81141..fee9fe55e 100755
+--- a/sympy/concrete/tests/test_sums_products.py
++++ b/sympy/concrete/tests/test_sums_products.py
+@@ -570,7 +570,8 @@ def test_Sum_doit():
+     # issue 2597
+     nmax = symbols('N', integer=True, positive=True)
+     pw = Piecewise((1, And(S(1) <= n, n <= nmax)), (0, True))
+-    assert Sum(pw, (n, 1, nmax)).doit() == Sum(pw, (n, 1, nmax))
++    assert Sum(pw, (n, 1, nmax)).doit() == nmax
++    assert Sum(pw, (n, 0, nmax)).doit() == Sum(pw, (n, 0, nmax))
+ 
+     q, s = symbols('q, s')
+     assert summation(1/n**(2*s), (n, 1, oo)) == Piecewise((zeta(2*s), 2*s > 1),
+diff --git a/sympy/matrices/expressions/matexpr.py b/sympy/matrices/expressions/matexpr.py
+index b4d759836..72f146030 100755
+--- a/sympy/matrices/expressions/matexpr.py
++++ b/sympy/matrices/expressions/matexpr.py
+@@ -476,10 +476,8 @@ def conjugate(self):
+         return self
+ 
+     def _entry(self, i, j):
+-        if i == j:
+-            return S.One
+-        else:
+-            return S.Zero
++        from sympy.functions import KroneckerDelta
++        return KroneckerDelta(i, j)
+ 
+     def _eval_determinant(self):
+         return S.One
+diff --git a/sympy/matrices/expressions/tests/test_matexpr.py b/sympy/matrices/expressions/tests/test_matexpr.py
+index dbc548594..0f2e065da 100755
+--- a/sympy/matrices/expressions/tests/test_matexpr.py
++++ b/sympy/matrices/expressions/tests/test_matexpr.py
+@@ -84,6 +84,19 @@ def test_Identity():
+     assert In.inverse() == In
+     assert In.conjugate() == In
+ 
++def test_Identity_sum():
++    size = symbols('size', integer=True, positive=True)
++    i, j = symbols('i j', integer=True)
++    I = Identity(size)
++
++    assert I[i, j] == KroneckerDelta(i, j)
++    assert I[i, j].subs(j, i) == I[i, i] == 1
++    assert I[i, i + 1] == 0
++    assert Sum(I[i, i], (i, 0, size - 1)).doit() == size
++    assert Sum(Sum(I[i, j], (i, 0, size - 1)),
++               (j, 0, size - 1)).doit() == size
++
++
+ def test_Identity_doit():
+     Inn = Identity(Add(n, n, evaluate=False))
+     assert isinstance(Inn.rows, Add)

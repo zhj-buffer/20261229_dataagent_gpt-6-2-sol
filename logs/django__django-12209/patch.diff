@@ -1,0 +1,36 @@
+diff --git a/django/db/models/base.py b/django/db/models/base.py
+index e3b14a41a0..1d921b662c 100644
+--- a/django/db/models/base.py
++++ b/django/db/models/base.py
+@@ -847,8 +847,10 @@ class Model(metaclass=ModelBase):
+         if not pk_set and (force_update or update_fields):
+             raise ValueError("Cannot force an update in save() with no primary key.")
+         updated = False
+-        # Skip an UPDATE when adding an instance and primary key has a default.
++        # Skip an UPDATE when adding an instance and primary key has a default,
++        # except for raw saves (e.g. fixture loading).
+         if (
++            not raw and
+             not force_insert and
+             self._state.adding and
+             self._meta.pk.default and
+diff --git a/tests/fixtures/tests.py b/tests/fixtures/tests.py
+index 02dd38e635..615e442356 100644
+--- a/tests/fixtures/tests.py
++++ b/tests/fixtures/tests.py
+@@ -687,6 +687,15 @@ class FixtureLoadingTests(DumpDataAssertMixin, TestCase):
+         with self.assertRaisesMessage(management.CommandError, msg):
+             management.call_command('loaddata', 'fixture1', exclude=['fixtures.FooModel'], verbosity=0)
+ 
++    def test_reload_fixture_with_default_primary_key(self):
++        pk = 'cafef00d-cafe-400d-8000-cafef00dcafe'
++        fixture = '[{"model": "fixtures.primarykeyuuidmodel", "pk": "%s", "fields": {}}]' % pk
++        for _ in range(2):
++            with mock.patch('sys.stdin', StringIO(fixture)):
++                management.call_command('loaddata', '-', format='json', verbosity=0)
++        self.assertEqual(PrimaryKeyUUIDModel.objects.count(), 1)
++        self.assertTrue(PrimaryKeyUUIDModel.objects.filter(pk=pk).exists())
++
+     def test_stdin_without_format(self):
+         """Reading from stdin raises an error if format isn't specified."""
+         msg = '--format must be specified when reading from stdin.'

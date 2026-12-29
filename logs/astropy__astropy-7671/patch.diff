@@ -1,0 +1,85 @@
+diff --git a/astropy/utils/introspection.py b/astropy/utils/introspection.py
+index 3e784f9fc..51f6edae5 100644
+--- a/astropy/utils/introspection.py
++++ b/astropy/utils/introspection.py
+@@ -6,7 +6,6 @@
+ import inspect
+ import types
+ import importlib
+-from distutils.version import LooseVersion
+ 
+ 
+ __all__ = ['resolve_name', 'minversion', 'find_current_module',
+@@ -139,10 +138,12 @@ def minversion(module, version, inclusive=True, version_path='__version__'):
+     else:
+         have_version = resolve_name(module.__name__, version_path)
+ 
++    from packaging.version import parse
++
+     if inclusive:
+-        return LooseVersion(have_version) >= LooseVersion(version)
++        return parse(have_version) >= parse(version)
+     else:
+-        return LooseVersion(have_version) > LooseVersion(version)
++        return parse(have_version) > parse(version)
+ 
+ 
+ def find_current_module(depth=1, finddiff=False):
+diff --git a/astropy/utils/tests/test_introspection.py b/astropy/utils/tests/test_introspection.py
+index d8262d458..07af59674 100644
+--- a/astropy/utils/tests/test_introspection.py
++++ b/astropy/utils/tests/test_introspection.py
+@@ -73,3 +73,19 @@ def test_minversion():
+         assert minversion(test_module, version)
+     for version in bad_versions:
+         assert not minversion(test_module, version)
++
++
++@pytest.mark.parametrize('installed, minimum, inclusive, expected', [
++    ('1.14.3', '1.14dev', True, True),
++    ('1.14.3', '1.14dev', False, True),
++    ('1.14', '1.14dev', True, True),
++    ('1.14dev', '1.14', True, False),
++    ('1.14rc1', '1.14', True, False),
++    ('1.14.0', '1.14', True, True),
++    ('1.14.0', '1.14', False, False),
++])
++def test_minversion_release_order(installed, minimum, inclusive, expected):
++    from types import ModuleType
++    test_module = ModuleType('test_module')
++    test_module.__version__ = installed
++    assert minversion(test_module, minimum, inclusive=inclusive) == expected
+diff --git a/docs/install.rst b/docs/install.rst
+index d0f4a2aad..7d656fc39 100644
+--- a/docs/install.rst
++++ b/docs/install.rst
+@@ -13,6 +13,8 @@ Astropy has the following strict requirements:
+ 
+ - `pytest`_ 3.1 or later
+ 
++- `packaging <https://packaging.pypa.io/>`_
++
+ Astropy also depends on other packages for optional features:
+ 
+ - `scipy`_: To power a variety of features in several modules.
+diff --git a/pip-requirements b/pip-requirements
+index 723ee2953..1cd8a53cb 100644
+--- a/pip-requirements
++++ b/pip-requirements
+@@ -1,2 +1,3 @@
+ numpy>=1.10.0
+ pytest>=3.1
++packaging
+diff --git a/setup.py b/setup.py
+index b844b3d27..71121da86 100755
+--- a/setup.py
++++ b/setup.py
+@@ -81,7 +81,7 @@ setup_requires = [min_numpy_version]
+ if not os.path.exists(os.path.join(os.path.dirname(__file__), 'PKG-INFO')):
+     setup_requires.extend(['cython>=0.21', 'jinja2>=2.7'])
+ 
+-install_requires = [min_numpy_version]
++install_requires = [min_numpy_version, 'packaging']
+ 
+ extras_require = {
+     'test': ['pytest-astropy']

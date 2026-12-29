@@ -1,0 +1,32 @@
+diff --git a/sphinx/ext/autodoc/__init__.py b/sphinx/ext/autodoc/__init__.py
+index 76265f5be..7850ca1f6 100644
+--- a/sphinx/ext/autodoc/__init__.py
++++ b/sphinx/ext/autodoc/__init__.py
+@@ -702,6 +702,7 @@ class Documenter:
+         # process members and determine which to skip
+         for obj in members:
+             membername, member = obj
++            attr_key = (namespace, membername)
+             # if isattr is True, the member is documented as an attribute
+             if member is INSTANCEATTR:
+                 isattr = True
+@@ -722,7 +723,9 @@ class Documenter:
+                 if cls_doc == doc:
+                     doc = None
+ 
+-            if isinstance(obj, ObjectMember) and obj.docstring:
++            if attr_key in attr_docs:
++                doc = '\n'.join(attr_docs[attr_key])
++            elif isinstance(obj, ObjectMember) and obj.docstring:
+                 # hack for ClassDocumenter to inject docstring via ObjectMember
+                 doc = obj.docstring
+ 
+@@ -756,7 +759,7 @@ class Documenter:
+                         keep = has_doc or self.options.undoc_members
+                 else:
+                     keep = False
+-            elif (namespace, membername) in attr_docs:
++            elif attr_key in attr_docs:
+                 if want_all and isprivate:
+                     if self.options.private_members is None:
+                         keep = False

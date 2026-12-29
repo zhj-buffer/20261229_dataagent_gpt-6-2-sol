@@ -1,0 +1,52 @@
+diff --git a/django/db/models/lookups.py b/django/db/models/lookups.py
+index 5089737034..5c9230e181 100644
+--- a/django/db/models/lookups.py
++++ b/django/db/models/lookups.py
+@@ -115,8 +115,14 @@ class Lookup:
+         return new
+ 
+     def get_group_by_cols(self, alias=None):
++        from django.db.models.sql.query import Query
++
+         cols = self.lhs.get_group_by_cols()
+-        if hasattr(self.rhs, 'get_group_by_cols'):
++        if isinstance(self.rhs, Query):
++            # A lookup's subquery may return multiple rows. Group by the
++            # outer columns it references, not by the subquery itself.
++            cols.extend(self.rhs.get_external_cols())
++        elif hasattr(self.rhs, 'get_group_by_cols'):
+             cols.extend(self.rhs.get_group_by_cols())
+         return cols
+ 
+diff --git a/tests/aggregation/tests.py b/tests/aggregation/tests.py
+index 49123396dd..3e9cbe4b30 100644
+--- a/tests/aggregation/tests.py
++++ b/tests/aggregation/tests.py
+@@ -6,7 +6,7 @@ from django.core.exceptions import FieldError
+ from django.db import connection
+ from django.db.models import (
+     Avg, Case, Count, DecimalField, DurationField, Exists, F, FloatField,
+-    IntegerField, Max, Min, OuterRef, Subquery, Sum, Value, When,
++    IntegerField, Max, Min, OuterRef, Q, Subquery, Sum, Value, When,
+ )
+ from django.db.models.functions import Coalesce, Greatest
+ from django.test import TestCase
+@@ -1253,6 +1253,18 @@ class AggregateTestCase(TestCase):
+                 ).order_by(ordering).values_list('pk', flat=True)
+                 self.assertEqual(list(books_qs), expected_result)
+ 
++    def test_group_by_queryset_in_having(self):
++        self.b6.authors.clear()
++        authors = Author.objects.filter(pk__in=[self.a1.pk, self.a2.pk])
++        for correlated in (False, True):
++            rhs = authors.filter(age__gte=OuterRef('contact__age')) if correlated else authors
++            with self.subTest(correlated=correlated):
++                books = Book.objects.annotate(Count('authors')).filter(
++                    Q(authors__in=rhs) | Q(authors__count=0),
++                ).distinct()
++                self.assertEqual(books.count(), 2)
++                self.assertCountEqual(books, [self.b1, self.b6])
++
+     @skipUnlessDBFeature('supports_subqueries_in_group_by')
+     def test_group_by_subquery_annotation(self):
+         """

@@ -1,0 +1,10 @@
+{
+    "sphinx-doc__sphinx-10435": {
+        "patch_is_None": false,
+        "patch_exists": true,
+        "patch_successfully_applied": false,
+        "resolved": false,
+        "infra_failure": false,
+        "infra_failure_reason": "tests_timed_out"
+    }
+}

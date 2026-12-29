@@ -1,0 +1,154 @@
+diff --git a/sphinx/domains/python.py b/sphinx/domains/python.py
+index d79de154e..1d712110e 100644
+--- a/sphinx/domains/python.py
++++ b/sphinx/domains/python.py
+@@ -852,6 +852,7 @@ class PyProperty(PyObject):
+     option_spec = PyObject.option_spec.copy()
+     option_spec.update({
+         'abstractmethod': directives.flag,
++        'classmethod': directives.flag,
+         'type': directives.unchanged,
+     })
+ 
+@@ -866,6 +867,8 @@ class PyProperty(PyObject):
+ 
+     def get_signature_prefix(self, sig: str) -> str:
+         prefix = ['property']
++        if 'classmethod' in self.options:
++            prefix.insert(0, 'classmethod')
+         if 'abstractmethod' in self.options:
+             prefix.insert(0, 'abstract')
+ 
+diff --git a/sphinx/ext/autodoc/__init__.py b/sphinx/ext/autodoc/__init__.py
+index 1cecb1f79..eeeb167ee 100644
+--- a/sphinx/ext/autodoc/__init__.py
++++ b/sphinx/ext/autodoc/__init__.py
+@@ -2676,9 +2676,14 @@ class PropertyDocumenter(DocstringStripSignatureMixin, ClassLevelDocumenter):  #
+         if inspect.isabstractmethod(self.object):
+             self.add_line('   :abstractmethod:', sourcename)
+ 
+-        if safe_getattr(self.object, 'fget', None) and self.config.autodoc_typehints != 'none':
++        prop = self.object
++        if isinstance(prop, classmethod):
++            self.add_line('   :classmethod:', sourcename)
++            prop = prop.__func__
++
++        if safe_getattr(prop, 'fget', None) and self.config.autodoc_typehints != 'none':
+             try:
+-                signature = inspect.signature(self.object.fget,
++                signature = inspect.signature(prop.fget,
+                                               type_aliases=self.config.autodoc_type_aliases)
+                 if signature.return_annotation is not Parameter.empty:
+                     objrepr = stringify_typehint(signature.return_annotation)
+diff --git a/sphinx/ext/autodoc/importer.py b/sphinx/ext/autodoc/importer.py
+index 1a8ea0973..10c2935c8 100644
+--- a/sphinx/ext/autodoc/importer.py
++++ b/sphinx/ext/autodoc/importer.py
+@@ -11,6 +11,7 @@
+ import importlib
+ import traceback
+ import warnings
++from inspect import getattr_static
+ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
+ 
+ from sphinx.deprecation import RemovedInSphinx50Warning
+@@ -18,7 +19,7 @@ from sphinx.ext.autodoc.mock import ismock, undecorate
+ from sphinx.pycode import ModuleAnalyzer, PycodeError
+ from sphinx.util import logging
+ from sphinx.util.inspect import (getannotations, getmro, getslots, isclass, isenumclass,
+-                                 safe_getattr)
++                                 isproperty, safe_getattr)
+ 
+ if False:
+     # For type annotation
+@@ -74,6 +75,16 @@ def import_module(modname: str, warningiserror: bool = False) -> Any:
+         raise ImportError(exc, traceback.format_exc()) from exc
+ 
+ 
++def get_object_attr(obj: Any, name: str, attrgetter: Callable = getattr) -> Any:
++    """Get an attribute without invoking a class property getter."""
++    if isclass(obj):
++        value = getattr_static(obj, name, None)
++        if isinstance(value, classmethod) and isproperty(value):
++            return value
++
++    return attrgetter(obj, name)
++
++
+ def import_object(modname: str, objpath: List[str], objtype: str = '',
+                   attrgetter: Callable[[Any, str], Any] = safe_getattr,
+                   warningiserror: bool = False) -> Any:
+@@ -107,7 +118,7 @@ def import_object(modname: str, objpath: List[str], objtype: str = '',
+             parent = obj
+             logger.debug('[autodoc] getattr(_, %r)', attrname)
+             mangled_name = mangle(obj, attrname)
+-            obj = attrgetter(obj, mangled_name)
++            obj = get_object_attr(obj, mangled_name, attrgetter)
+ 
+             try:
+                 logger.debug('[autodoc] => %r', obj)
+@@ -256,7 +267,7 @@ def get_class_members(subject: Any, objpath: List[str], attrgetter: Callable
+         superclass = subject.__mro__[1]
+         for name in obj_dict:
+             if name not in superclass.__dict__:
+-                value = safe_getattr(subject, name)
++                value = get_object_attr(subject, name, safe_getattr)
+                 members[name] = ObjectMember(name, value, class_=subject)
+ 
+     # members in __slots__
+@@ -274,7 +285,7 @@ def get_class_members(subject: Any, objpath: List[str], attrgetter: Callable
+     # other members
+     for name in dir(subject):
+         try:
+-            value = attrgetter(subject, name)
++            value = get_object_attr(subject, name, attrgetter)
+             if ismock(value):
+                 value = undecorate(value)
+ 
+diff --git a/sphinx/ext/autosummary/__init__.py b/sphinx/ext/autosummary/__init__.py
+index 3d51beaa5..313b56a91 100644
+--- a/sphinx/ext/autosummary/__init__.py
++++ b/sphinx/ext/autosummary/__init__.py
+@@ -78,7 +78,7 @@ from sphinx.environment import BuildEnvironment
+ from sphinx.environment.adapters.toctree import TocTree
+ from sphinx.ext.autodoc import INSTANCEATTR, Documenter
+ from sphinx.ext.autodoc.directive import DocumenterBridge, Options
+-from sphinx.ext.autodoc.importer import import_module
++from sphinx.ext.autodoc.importer import get_object_attr, import_module
+ from sphinx.ext.autodoc.mock import mock
+ from sphinx.locale import __
+ from sphinx.project import Project
+@@ -665,7 +665,7 @@ def _import_by_name(name: str) -> Tuple[Any, Any, str]:
+             obj = sys.modules[modname]
+             for obj_name in name_parts[last_j:]:
+                 parent = obj
+-                obj = getattr(obj, obj_name)
++                obj = get_object_attr(obj, obj_name)
+             return obj, parent, modname
+         else:
+             return sys.modules[modname], None, modname
+diff --git a/sphinx/util/inspect.py b/sphinx/util/inspect.py
+index 23dd9e930..1b76bf4f2 100644
+--- a/sphinx/util/inspect.py
++++ b/sphinx/util/inspect.py
+@@ -390,6 +390,9 @@ def isproperty(obj: Any) -> bool:
+         if isinstance(obj, cached_property):
+             return True
+ 
++    if isinstance(obj, classmethod):
++        obj = obj.__func__
++
+     return isinstance(obj, property)
+ 
+ 
+@@ -837,6 +840,10 @@ def getdoc(obj: Any, attrgetter: Callable = safe_getattr,
+     * inherited docstring
+     * inherited decorated methods
+     """
++    if isinstance(obj, classmethod) and isproperty(obj):
++        # A classmethod wrapping a property does not expose its docstring on Python 3.9.
++        return attrgetter(obj.__func__, '__doc__', None)
++
+     doc = attrgetter(obj, '__doc__', None)
+     if ispartial(obj) and doc == obj.__class__.__doc__:
+         return getdoc(obj.func)

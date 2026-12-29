@@ -1,0 +1,92 @@
+diff --git a/pylint/checkers/variables.py b/pylint/checkers/variables.py
+index 3ddafd59..211e2b01 100644
+--- a/pylint/checkers/variables.py
++++ b/pylint/checkers/variables.py
+@@ -73,7 +73,6 @@ IGNORED_ARGUMENT_NAMES = re.compile("_.*|^ignored_|^unused_")
+ METACLASS_NAME_TRANSFORMS = {"_py_abc": "abc"}
+ TYPING_TYPE_CHECKS_GUARDS = frozenset({"typing.TYPE_CHECKING", "TYPE_CHECKING"})
+ BUILTIN_RANGE = "builtins.range"
+-TYPING_MODULE = "typing"
+ TYPING_NAMES = frozenset(
+     {
+         "Any",
+@@ -689,7 +688,9 @@ class VariablesChecker(BaseChecker):
+         self._type_annotation_names = []
+         self._postponed_evaluation_enabled = False
+ 
+-    @utils.check_messages("redefined-outer-name")
++    @utils.check_messages(
++        "redefined-outer-name", "unused-import", "unused-wildcard-import"
++    )
+     def visit_for(self, node):
+         assigned_to = [
+             var.name for var in node.target.nodes_of_class(astroid.AssignName)
+@@ -713,7 +714,9 @@ class VariablesChecker(BaseChecker):
+ 
+         self._loop_variables.append((node, assigned_to))
+ 
+-    @utils.check_messages("redefined-outer-name")
++    @utils.check_messages(
++        "redefined-outer-name", "unused-import", "unused-wildcard-import"
++    )
+     def leave_for(self, node):
+         self._loop_variables.pop()
+         self._store_type_annotation_names(node)
+@@ -723,6 +726,7 @@ class VariablesChecker(BaseChecker):
+         checks globals doesn't overrides builtins
+         """
+         self._to_consume = [NamesConsumer(node, "module")]
++        self._type_annotation_names.clear()
+         self._postponed_evaluation_enabled = is_postponed_evaluation_enabled(node)
+ 
+         for name, stmts in node.locals.items():
+@@ -1246,7 +1250,11 @@ class VariablesChecker(BaseChecker):
+         self._store_type_annotation_names(node)
+ 
+     def visit_arguments(self, node):
+-        for annotation in node.type_comment_args:
++        for annotation in itertools.chain(
++            node.type_comment_args,
++            node.type_comment_posonlyargs,
++            node.type_comment_kwonlyargs,
++        ):
+             self._store_type_annotation_node(annotation)
+ 
+     # Relying on other checker's options, which might not have been initialized yet.
+@@ -1821,26 +1829,18 @@ class VariablesChecker(BaseChecker):
+         return False
+ 
+     def _store_type_annotation_node(self, type_annotation):
+-        """Given a type annotation, store all the name nodes it refers to"""
+-        if isinstance(type_annotation, astroid.Name):
+-            self._type_annotation_names.append(type_annotation.name)
+-            return
+-
+-        if not isinstance(type_annotation, astroid.Subscript):
+-            return
+-
+-        if (
+-            isinstance(type_annotation.value, astroid.Attribute)
+-            and isinstance(type_annotation.value.expr, astroid.Name)
+-            and type_annotation.value.expr.name == TYPING_MODULE
+-        ):
+-            self._type_annotation_names.append(TYPING_MODULE)
++        """Store the names and dotted import prefixes used in a type annotation."""
++        if type_annotation is None:
+             return
+ 
+-        self._type_annotation_names.extend(
+-            annotation.name
+-            for annotation in type_annotation.nodes_of_class(astroid.Name)
+-        )
++        for name_node in type_annotation.nodes_of_class(astroid.Name):
++            name = name_node.name
++            self._type_annotation_names.append(name)
++            parent = name_node.parent
++            while isinstance(parent, astroid.Attribute):
++                name = f"{name}.{parent.attrname}"
++                self._type_annotation_names.append(name)
++                parent = parent.parent
+ 
+     def _store_type_annotation_names(self, node):
+         type_annotation = node.type_annotation

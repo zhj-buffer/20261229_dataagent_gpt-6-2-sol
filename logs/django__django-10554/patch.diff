@@ -1,0 +1,51 @@
+diff --git a/django/db/models/sql/compiler.py b/django/db/models/sql/compiler.py
+index a791908caf..3ca13543c5 100644
+--- a/django/db/models/sql/compiler.py
++++ b/django/db/models/sql/compiler.py
+@@ -425,7 +425,7 @@ class SQLCompiler:
+                 # If the columns list is limited, then all combined queries
+                 # must have the same columns list. Set the selects defined on
+                 # the query on all combined queries, if not already set.
+-                if not compiler.query.values_select and self.query.values_select:
++                if not compiler.query.values_selected and self.query.values_selected:
+                     compiler.query = compiler.query.clone()
+                     compiler.query.set_values((
+                         *self.query.extra_select,
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index 08d7faf194..54b7b34c54 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -200,6 +200,9 @@ class Query(BaseExpression):
+         # Arbitrary limit for select_related to prevents infinite recursion.
+         self.max_depth = 5
+ 
++        # A values() or values_list() projection can select only annotations
++        # or extra columns, leaving values_select empty.
++        self.values_selected = False
+         # Holds the selects defined by a call to values() or values_list()
+         # excluding annotation_select and extra_select.
+         self.values_select = ()
+@@ -1759,6 +1762,7 @@ class Query(BaseExpression):
+ 
+     def clear_select_clause(self):
+         """Remove all fields from SELECT clause."""
++        self.values_selected = False
+         self.select = ()
+         self.default_cols = False
+         self.select_related = False
+@@ -1773,6 +1777,7 @@ class Query(BaseExpression):
+         """
+         self.select = ()
+         self.values_select = ()
++        self.values_selected = False
+ 
+     def set_select(self, cols):
+         self.default_cols = False
+@@ -2060,6 +2065,7 @@ class Query(BaseExpression):
+             field_names = [f.attname for f in self.model._meta.concrete_fields]
+ 
+         self.values_select = tuple(field_names)
++        self.values_selected = True
+         self.add_fields(field_names, True)
+ 
+     @property

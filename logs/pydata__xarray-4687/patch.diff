@@ -1,0 +1,71 @@
+diff --git a/xarray/core/computation.py b/xarray/core/computation.py
+index 9fe93c88..7c298f87 100644
+--- a/xarray/core/computation.py
++++ b/xarray/core/computation.py
+@@ -1727,7 +1727,7 @@ def dot(*arrays, dims=None, **kwargs):
+     return result.transpose(*all_dims, missing_dims="ignore")
+ 
+ 
+-def where(cond, x, y):
++def where(cond, x, y, keep_attrs=None):
+     """Return elements from `x` or `y` depending on `cond`.
+ 
+     Performs xarray-like broadcasting across input arguments.
+@@ -1743,6 +1743,12 @@ def where(cond, x, y):
+         values to choose from where `cond` is True
+     y : scalar, array, Variable, DataArray or Dataset
+         values to choose from where `cond` is False
++    keep_attrs : bool, str or callable, optional
++        If True, prefer attributes from `x`, then `y`, then `cond`, among
++        inputs of the result's xarray type. If False, drop attributes.
++        A string or callable is passed to `apply_ufunc` as the attribute
++        merge strategy. If None, use the global ``keep_attrs`` option
++        (which defaults to dropping attributes for this function).
+ 
+     Returns
+     -------
+@@ -1808,8 +1814,14 @@ def where(cond, x, y):
+     Dataset.where, DataArray.where :
+         equivalent methods
+     """
++    from .dataarray import DataArray
++    from .dataset import Dataset
++
++    if keep_attrs is None:
++        keep_attrs = _get_keep_attrs(default=False)
++
+     # alignment for three arguments is complicated, so don't support it yet
+-    return apply_ufunc(
++    result = apply_ufunc(
+         duck_array_ops.where,
+         cond,
+         x,
+@@ -1817,8 +1829,28 @@ def where(cond, x, y):
+         join="exact",
+         dataset_join="exact",
+         dask="allowed",
++        keep_attrs=keep_attrs,
+     )
+ 
++    if keep_attrs is True:
++        for cls in (Dataset, DataArray, Variable):
++            if isinstance(result, cls):
++                source = next((arg for arg in (x, y) if isinstance(arg, cls)), None)
++                if source is not None:
++                    # Copy before changing coordinate attributes: the result may
++                    # share coordinate variables with the inputs.
++                    result = result.copy(deep=False)
++                    if isinstance(result, Dataset):
++                        result._copy_attrs_from(source)
++                    else:
++                        result.attrs = source.attrs
++                        if isinstance(result, DataArray):
++                            for name in result.coords.keys() & source.coords.keys():
++                                result.coords[name].attrs = source.coords[name].attrs
++                break
++
++    return result
++
+ 
+ def polyval(coord, coeffs, degree_dim="degree"):
+     """Evaluate a polynomial at specific values

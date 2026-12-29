@@ -1,0 +1,19 @@
+diff --git a/django/db/models/expressions.py b/django/db/models/expressions.py
+index c1a76584f0..372dd4ded9 100644
+--- a/django/db/models/expressions.py
++++ b/django/db/models/expressions.py
+@@ -863,6 +863,14 @@ class ExpressionWrapper(Expression):
+     def get_source_expressions(self):
+         return [self.expression]
+ 
++    def get_group_by_cols(self, alias=None):
++        if isinstance(self.expression, Expression):
++            expression = self.expression.copy()
++            expression.output_field = self.output_field
++            return expression.get_group_by_cols()
++        # For non-expressions (e.g. a resolved Q object), group by the wrapper.
++        return [self]
++
+     def as_sql(self, compiler, connection):
+         return self.expression.as_sql(compiler, connection)
+ 

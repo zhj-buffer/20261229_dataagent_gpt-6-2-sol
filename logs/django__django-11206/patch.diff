@@ -1,0 +1,33 @@
+diff --git a/django/utils/numberformat.py b/django/utils/numberformat.py
+index 88b35fc435..54ead27faf 100644
+--- a/django/utils/numberformat.py
++++ b/django/utils/numberformat.py
+@@ -27,6 +27,10 @@ def format(number, decimal_sep, decimal_pos=None, grouping=0, thousand_sep='',
+     # sign
+     sign = ''
+     if isinstance(number, Decimal):
++        # Avoid expanding a value that cannot affect any displayed digit.
++        if decimal_pos is not None and decimal_pos >= 0:
++            if number.is_zero() or number.adjusted() < -decimal_pos:
++                number = Decimal(0)
+         # Format values with more than 200 digits (an arbitrary cutoff) using
+         # scientific notation to avoid high memory usage in {:f}'.format().
+         _, digits, exponent = number.as_tuple()
+diff --git a/tests/utils_tests/test_numberformat.py b/tests/utils_tests/test_numberformat.py
+index 3d656025ab..82cc049fb6 100644
+--- a/tests/utils_tests/test_numberformat.py
++++ b/tests/utils_tests/test_numberformat.py
+@@ -93,8 +93,12 @@ class TestNumberFormat(SimpleTestCase):
+             ('1e-9', 8, '0.00000000'),
+             ('1e-10', 8, '0.00000000'),
+             ('1e-11', 8, '0.00000000'),
++            ('1e-199', 2, '0.00'),
++            ('1e-200', 2, '0.00'),
++            ('-1e-200', 2, '0.00'),
++            ('1e-200', 0, '0'),
+             ('1' + ('0' * 300), 3, '1.000e+300'),
+-            ('0.{}1234'.format('0' * 299), 3, '1.234e-300'),
++            ('0.{}1234'.format('0' * 299), 3, '0.000'),
+         ]
+         for value, decimal_pos, expected_value in tests:
+             with self.subTest(value=value):

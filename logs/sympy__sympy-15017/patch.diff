@@ -1,0 +1,167 @@
+diff --git a/sympy/tensor/array/dense_ndim_array.py b/sympy/tensor/array/dense_ndim_array.py
+index 9be94a8631..89c8bae823 100644
+--- a/sympy/tensor/array/dense_ndim_array.py
++++ b/sympy/tensor/array/dense_ndim_array.py
+@@ -3,6 +3,7 @@
+ 
+ import itertools
+ 
++from sympy.core.mul import prod
+ from sympy.core.sympify import _sympify
+ 
+ from sympy import Basic, Tuple
+@@ -149,7 +150,7 @@ def _new(cls, iterable, shape, **kwargs):
+         self._shape = shape
+         self._array = list(flat_list)
+         self._rank = len(shape)
+-        self._loop_size = functools.reduce(lambda x,y: x*y, shape) if shape else 0
++        self._loop_size = prod(shape)
+         return self
+ 
+     def __setitem__(self, index, value):
+@@ -174,7 +175,7 @@ def _new(cls, iterable, shape, **kwargs):
+         self._shape = shape
+         self._array = list(flat_list)
+         self._rank = len(shape)
+-        self._loop_size = functools.reduce(lambda x,y: x*y, shape) if shape else 0
++        self._loop_size = prod(shape)
+         return self
+ 
+     def __setitem__(self, index, value):
+diff --git a/sympy/tensor/array/ndim_array.py b/sympy/tensor/array/ndim_array.py
+index 099b291167..0d99ee5eea 100644
+--- a/sympy/tensor/array/ndim_array.py
++++ b/sympy/tensor/array/ndim_array.py
+@@ -127,7 +127,7 @@ def _handle_ndarray_creation_inputs(cls, iterable=None, shape=None, **kwargs):
+         from sympy.matrices.matrices import MatrixBase
+ 
+         if shape is None and iterable is None:
+-            shape = ()
++            shape = (0,)
+             iterable = ()
+         # Construction from another `NDimArray`:
+         elif shape is None and isinstance(iterable, NDimArray):
+diff --git a/sympy/tensor/array/sparse_ndim_array.py b/sympy/tensor/array/sparse_ndim_array.py
+index 72b5d51299..a074ca8e7e 100644
+--- a/sympy/tensor/array/sparse_ndim_array.py
++++ b/sympy/tensor/array/sparse_ndim_array.py
+@@ -3,6 +3,7 @@
+ 
+ import itertools
+ 
++from sympy.core.mul import prod
+ from sympy.core.sympify import _sympify
+ 
+ from sympy import S, Dict, Basic, Tuple
+@@ -130,7 +131,7 @@ def __new__(cls, iterable=None, shape=None, **kwargs):
+ 
+         shape, flat_list = cls._handle_ndarray_creation_inputs(iterable, shape, **kwargs)
+         shape = Tuple(*map(_sympify, shape))
+-        loop_size = functools.reduce(lambda x,y: x*y, shape) if shape else 0
++        loop_size = prod(shape)
+ 
+         # Sparse array:
+         if isinstance(flat_list, (dict, Dict)):
+@@ -167,7 +168,7 @@ def __new__(cls, iterable=None, shape=None, **kwargs):
+         self = object.__new__(cls)
+         self._shape = shape
+         self._rank = len(shape)
+-        self._loop_size = functools.reduce(lambda x,y: x*y, shape) if shape else 0
++        self._loop_size = prod(shape)
+ 
+         # Sparse array:
+         if isinstance(flat_list, (dict, Dict)):
+diff --git a/sympy/tensor/array/tests/test_immutable_ndim_array.py b/sympy/tensor/array/tests/test_immutable_ndim_array.py
+index 5a576c44f0..8a73bbfe1f 100644
+--- a/sympy/tensor/array/tests/test_immutable_ndim_array.py
++++ b/sympy/tensor/array/tests/test_immutable_ndim_array.py
+@@ -71,13 +71,24 @@ def test_ndim_array_initiation():
+     assert vector_with_long_shape.rank() == 1
+     raises(ValueError, lambda: vector_with_long_shape[long(5)])
+ 
++
++def test_rank_zero_array():
+     from sympy.abc import x
+-    rank_zero_array = ImmutableDenseNDimArray(x)
+-    assert len(rank_zero_array) == 0
+-    assert rank_zero_array.shape == ()
+-    assert rank_zero_array.rank() == 0
+-    assert rank_zero_array[()] == x
+-    raises(ValueError, lambda: rank_zero_array[0])
++
++    for cls in (ImmutableDenseNDimArray, ImmutableSparseNDimArray):
++        for value in (x, 0):
++            array = cls(value)
++            assert array.shape == ()
++            assert array.rank() == 0
++            assert len(array) == 1
++            assert list(array) == [value]
++            assert array[()] == array[0] == value
++            raises(ValueError, lambda: array[1])
++
++        empty = cls(None)
++        assert empty.shape == (0,)
++        assert len(empty) == 0
++        assert list(empty) == []
+ 
+ 
+ def test_reshape():
+diff --git a/sympy/tensor/array/tests/test_mutable_ndim_array.py b/sympy/tensor/array/tests/test_mutable_ndim_array.py
+index bf1294e788..c441df0a0a 100644
+--- a/sympy/tensor/array/tests/test_mutable_ndim_array.py
++++ b/sympy/tensor/array/tests/test_mutable_ndim_array.py
+@@ -75,6 +75,25 @@ def test_ndim_array_initiation():
+     raises(ValueError, lambda: vector_with_long_shape[long(5)])
+ 
+ 
++def test_rank_zero_array():
++    from sympy.abc import x
++
++    for cls in (MutableDenseNDimArray, MutableSparseNDimArray):
++        for value in (x, 0):
++            array = cls(value)
++            assert array.shape == ()
++            assert array.rank() == 0
++            assert len(array) == 1
++            assert list(array) == [value]
++            assert array[()] == array[0] == value
++            raises(ValueError, lambda: array[1])
++
++        empty = cls(None)
++        assert empty.shape == (0,)
++        assert len(empty) == 0
++        assert list(empty) == []
++
++
+ def test_sympify():
+     from sympy.abc import x, y, z, t
+     arr = MutableDenseNDimArray([[x, y], [1, z*t]])
+diff --git a/sympy/tensor/tensor.py b/sympy/tensor/tensor.py
+index 78355c7605..91544fd98a 100644
+--- a/sympy/tensor/tensor.py
++++ b/sympy/tensor/tensor.py
+@@ -1041,8 +1041,10 @@ def _get(self, key):
+             srch = (key.component,) + signature
+             if srch in self._substitutions_dict_tensmul:
+                 return self._substitutions_dict_tensmul[srch]
+-            array_list = [self.data_from_tensor(key)]
+-            return self.data_contract_dum(array_list, key.dum, key.ext_rank)
++            data = self.data_from_tensor(key)
++            if data is None:
++                return None
++            return self.data_contract_dum([data], key.dum, key.ext_rank)
+ 
+         if isinstance(key, TensMul):
+             tensmul_args = key.args
+diff --git a/sympy/tensor/tests/test_tensor.py b/sympy/tensor/tests/test_tensor.py
+index 9f6105fd3a..db6f3006cb 100644
+--- a/sympy/tensor/tests/test_tensor.py
++++ b/sympy/tensor/tests/test_tensor.py
+@@ -524,6 +524,7 @@ def test_TensExpr():
+     raises(NotImplementedError, lambda: TensExpr.__rsub__(t, 'a'))
+     raises(NotImplementedError, lambda: TensExpr.__div__(t, 'a'))
+     raises(NotImplementedError, lambda: TensExpr.__rdiv__(t, 'a'))
++    assert A(a, b).data is None
+     raises(ValueError, lambda: A(a, b)**2)
+     raises(NotImplementedError, lambda: 2**A(a, b))
+     raises(NotImplementedError, lambda: abs(A(a, b)))

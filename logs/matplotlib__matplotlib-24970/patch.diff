@@ -1,0 +1,22 @@
+diff --git a/lib/matplotlib/colors.py b/lib/matplotlib/colors.py
+index 2d3072da04..b8c7206525 100755
+--- a/lib/matplotlib/colors.py
++++ b/lib/matplotlib/colors.py
+@@ -725,10 +725,13 @@ class Colormap:
+                 # Avoid converting large positive values to negative integers.
+                 np.clip(xa, -1, self.N, out=xa)
+                 xa = xa.astype(int)
+-        # Set the over-range indices before the under-range;
+-        # otherwise the under-range values get converted to over-range.
+-        xa[xa > self.N - 1] = self._i_over
+-        xa[xa < 0] = self._i_under
++        # Compute the masks before casting to avoid losing out-of-range values
++        # (e.g. large uint64 values). The cast makes room for the LUT indices.
++        mask_over = xa > self.N - 1
++        mask_under = xa < 0
++        xa = xa.astype(int, copy=False)
++        xa[mask_over] = self._i_over
++        xa[mask_under] = self._i_under
+         xa[mask_bad] = self._i_bad
+ 
+         lut = self._lut

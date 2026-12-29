@@ -1,0 +1,29 @@
+diff --git a/django/db/models/base.py b/django/db/models/base.py
+index 6c9e9d3707..bc6f7d283e 100644
+--- a/django/db/models/base.py
++++ b/django/db/models/base.py
+@@ -1747,7 +1747,9 @@ class Model(metaclass=ModelBase):
+                     else:
+                         _cls = None
+                 except (FieldDoesNotExist, AttributeError):
+-                    if fld is None or fld.get_transform(part) is None:
++                    if fld is None or (
++                        fld.get_transform(part) is None and fld.get_lookup(part) is None
++                    ):
+                         errors.append(
+                             checks.Error(
+                                 "'ordering' refers to the nonexistent field, "
+diff --git a/django/db/models/fields/reverse_related.py b/django/db/models/fields/reverse_related.py
+index 8f0c95962d..ed91c74755 100644
+--- a/django/db/models/fields/reverse_related.py
++++ b/django/db/models/fields/reverse_related.py
+@@ -100,6 +100,9 @@ class ForeignObjectRel(FieldCacheMixin):
+     def get_lookup(self, lookup_name):
+         return self.field.get_lookup(lookup_name)
+ 
++    def get_transform(self, name):
++        return self.field.get_transform(name)
++
+     def get_internal_type(self):
+         return self.field.get_internal_type()
+ 

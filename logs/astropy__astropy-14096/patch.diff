@@ -1,0 +1,36 @@
+diff --git a/astropy/coordinates/sky_coordinate.py b/astropy/coordinates/sky_coordinate.py
+index ab475f7d0..b82ca23e8 100644
+--- a/astropy/coordinates/sky_coordinate.py
++++ b/astropy/coordinates/sky_coordinate.py
+@@ -866,11 +866,19 @@ class SkyCoord(ShapedLikeNDArray):
+             isinstance(self.frame.name, list) and string in self.frame.name
+         )
+ 
+-    def __getattr__(self, attr):
++    def __getattribute__(self, attr):
+         """
+-        Overrides getattr to return coordinates that this can be transformed
+-        to, based on the alias attr in the primary transform graph.
++        Fall back to frame attributes and transform aliases for names that
++        are not defined on the SkyCoord itself.
+         """
++        try:
++            return super().__getattribute__(attr)
++        except AttributeError:
++            # If a descriptor raised, preserve its original error rather than
++            # treating its name as missing or looking it up on the frame.
++            if any(attr in cls.__dict__ for cls in type(self).__mro__):
++                raise
++
+         if "_sky_coord_frame" in self.__dict__:
+             if self._is_name(attr):
+                 return self  # Should this be a deepcopy of self?
+@@ -900,7 +908,7 @@ class SkyCoord(ShapedLikeNDArray):
+         )
+ 
+     def __setattr__(self, attr, val):
+-        # This is to make anything available through __getattr__ immutable
++        # This is to make anything available through __getattribute__ immutable
+         if "_sky_coord_frame" in self.__dict__:
+             if self._is_name(attr):
+                 raise AttributeError(f"'{attr}' is immutable")

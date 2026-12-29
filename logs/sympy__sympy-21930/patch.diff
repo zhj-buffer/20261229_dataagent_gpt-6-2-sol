@@ -1,0 +1,68 @@
+diff --git a/sympy/physics/tests/test_secondquant.py b/sympy/physics/tests/test_secondquant.py
+index 39662ee318..c5e54d61f7 100644
+--- a/sympy/physics/tests/test_secondquant.py
++++ b/sympy/physics/tests/test_secondquant.py
+@@ -104,6 +104,16 @@ def test_create():
+     assert o.apply_operator(BKet([n])) == o*BKet([n])
+ 
+ 
++def test_latex_operator_powers():
++    i = Symbol('0')
++    assert latex(Commutator(Bd(i)**2, B(i))) == (
++        r'- \left[b_{0},{b^\dagger_{0}}^{2}\right]')
++    assert latex(Fd(i)**2) == r'{a^\dagger_{0}}^{2}'
++    assert latex(Bd(i)**Rational(2, 3), fold_frac_powers=True) == (
++        r'{b^\dagger_{0}}^{2/3}')
++    assert latex(B(i)**2) == r'b_{0}^{2}'
++
++
+ def test_annihilate():
+     i, j, n, m = symbols('i,j,n,m')
+     o = B(i)
+diff --git a/sympy/printing/latex.py b/sympy/printing/latex.py
+index 64d3207d09..5c18868d07 100644
+--- a/sympy/printing/latex.py
++++ b/sympy/printing/latex.py
+@@ -631,11 +631,8 @@ def _print_Pow(self, expr):
+         elif self._settings['fold_frac_powers'] \
+             and expr.exp.is_Rational \
+                 and expr.exp.q != 1:
+-            base = self.parenthesize(expr.base, PRECEDENCE['Pow'])
++            base = self._print_power_base(expr.base)
+             p, q = expr.exp.p, expr.exp.q
+-            # issue #12886: add parentheses for superscripts raised to powers
+-            if expr.base.is_Symbol:
+-                base = self.parenthesize_super(base)
+             if expr.base.is_Function:
+                 return self._print(expr.base, exp="%s/%s" % (p, q))
+             return r"%s^{%s/%s}" % (base, p, q)
+@@ -660,14 +657,23 @@ def _print_Pow(self, expr):
+                 tex = r"%s^{%s}"
+                 return self._helper_print_standard_power(expr, tex)
+ 
++    def _print_power_base(self, base):
++        tex = self.parenthesize(base, PRECEDENCE['Pow'])
++        # issue #12886: protect superscripts raised to powers
++        if base.is_Symbol:
++            return self.parenthesize_super(tex)
++        if r"\dagger" in tex:
++            from sympy.physics.secondquant import Creator
++
++            if isinstance(base, Creator):
++                # Keep the power and the dagger on separate bases.
++                return "{%s}" % tex
++        return tex
++
+     def _helper_print_standard_power(self, expr, template):
+         exp = self._print(expr.exp)
+-        # issue #12886: add parentheses around superscripts raised
+-        # to powers
+-        base = self.parenthesize(expr.base, PRECEDENCE['Pow'])
+-        if expr.base.is_Symbol:
+-            base = self.parenthesize_super(base)
+-        elif (isinstance(expr.base, Derivative)
++        base = self._print_power_base(expr.base)
++        if (isinstance(expr.base, Derivative)
+             and base.startswith(r'\left(')
+             and re.match(r'\\left\(\\d?d?dot', base)
+             and base.endswith(r'\right)')):

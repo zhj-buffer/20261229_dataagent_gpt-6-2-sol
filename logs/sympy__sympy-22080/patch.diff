@@ -1,0 +1,33 @@
+diff --git a/sympy/printing/pycode.py b/sympy/printing/pycode.py
+index b669a2c783..f1c452d7df 100644
+--- a/sympy/printing/pycode.py
++++ b/sympy/printing/pycode.py
+@@ -5,8 +5,8 @@
+ """
+ from collections import defaultdict
+ from itertools import chain
+-from sympy.core import S
+-from .precedence import precedence
++from sympy.core import Mod, S, UnevaluatedExpr
++from .precedence import PRECEDENCE, precedence
+ from .codeprinter import CodePrinter
+ 
+ _kw_py2and3 = {
+@@ -232,6 +232,17 @@ def _print_NegativeInfinity(self, expr):
+     def _print_ComplexInfinity(self, expr):
+         return self._print_NaN(expr)
+ 
++    def parenthesize(self, item, level, strict=False):
++        arg = item
++        while isinstance(arg, UnevaluatedExpr):
++            arg = arg.args[0]
++        # Infix % needs grouping in products and powers. A negative Mul
++        # also needs grouping, although its reported precedence is Add.
++        if (level >= PRECEDENCE["Add"] and isinstance(arg, Mod)
++                and type(self)._print_Mod is AbstractPythonCodePrinter._print_Mod):
++            return '(' + self._print(item) + ')'
++        return super().parenthesize(item, level, strict=strict)
++
+     def _print_Mod(self, expr):
+         PREC = precedence(expr)
+         return ('{} % {}'.format(*map(lambda x: self.parenthesize(x, PREC), expr.args)))

@@ -1,0 +1,23 @@
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index 35f3c5e1ea..45ff7033c0 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -1702,12 +1702,15 @@ class Query(BaseExpression):
+         handle.
+         """
+         filter_lhs, filter_rhs = filter_expr
+-        if isinstance(filter_rhs, F):
+-            filter_expr = (filter_lhs, OuterRef(filter_rhs.name))
++        if isinstance(filter_rhs, OuterRef):
++            # Preserve the original reference across the extra subquery level.
++            filter_rhs = OuterRef(filter_rhs)
++        elif isinstance(filter_rhs, F):
++            filter_rhs = OuterRef(filter_rhs.name)
+         # Generate the inner query.
+         query = Query(self.model)
+         query._filtered_relations = self._filtered_relations
+-        query.add_filter(filter_expr)
++        query.add_filter((filter_lhs, filter_rhs))
+         query.clear_ordering(True)
+         # Try to have as simple as possible subquery -> trim leading joins from
+         # the subquery.

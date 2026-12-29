@@ -1,0 +1,36 @@
+diff --git a/sympy/polys/polytools.py b/sympy/polys/polytools.py
+index d5ac051f63..49016e8b6a 100644
+--- a/sympy/polys/polytools.py
++++ b/sympy/polys/polytools.py
+@@ -104,6 +104,8 @@ class Poly(Expr):
+ 
+     __slots__ = ['rep', 'gens']
+ 
++    _op_priority = 10.0001
++
+     is_commutative = True
+     is_Poly = True
+ 
+diff --git a/sympy/polys/tests/test_polytools.py b/sympy/polys/tests/test_polytools.py
+index 1f889e9f18..0d752ea6d2 100644
+--- a/sympy/polys/tests/test_polytools.py
++++ b/sympy/polys/tests/test_polytools.py
+@@ -672,7 +672,10 @@ def test_Poly_mul():
+     assert Poly(4, x, y) * Poly(2, x, y) == Poly(8, x, y)
+ 
+     assert Poly(1, x) * x == Poly(x, x)
++    assert x * Poly(x, x) == Poly(x**2, x)
++    assert S(-2) * Poly(x, x) == Poly(-2*x, x)
+     assert Poly(1, x) * sin(x) == sin(x)
++    assert sin(x) * Poly(x, x) == x*sin(x)
+ 
+     assert Poly(x, x) * 2 == Poly(2*x, x)
+     assert 2 * Poly(x, x) == Poly(2*x, x)
+@@ -3195,7 +3198,6 @@ def test_keep_coeff():
+     assert _keep_coeff(x + 1, S(2)) == u
+ 
+ 
+-@XFAIL
+ def test_poly_matching_consistency():
+     # Test for this issue:
+     # https://github.com/sympy/sympy/issues/5514

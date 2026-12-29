@@ -1,0 +1,23 @@
+diff --git a/sympy/printing/pycode.py b/sympy/printing/pycode.py
+index d06901425d..02e6938abf 100644
+--- a/sympy/printing/pycode.py
++++ b/sympy/printing/pycode.py
+@@ -313,7 +313,7 @@ def pycode(expr, **settings):
+ 
+ class MpmathPrinter(PythonCodePrinter):
+     """
+-    Lambda printer for mpmath which maintains precision for floats
++    Lambda printer for mpmath which maintains precision for floats and rationals
+     """
+     printmethod = "_mpmathcode"
+ 
+@@ -331,6 +331,9 @@ def _print_Float(self, e):
+         args = str(tuple(map(int, e._mpf_)))
+         return '{func}({args})'.format(func=self._module_format('mpmath.mpf'), args=args)
+ 
++    def _print_Rational(self, e):
++        return "{func}('{p}/{q}')".format(
++            func=self._module_format('mpmath.mpf'), p=e.p, q=e.q)
+ 
+     def _print_uppergamma(self, e):
+         return "{0}({1}, {2}, {3})".format(

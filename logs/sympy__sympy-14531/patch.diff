@@ -1,0 +1,86 @@
+diff --git a/sympy/printing/str.py b/sympy/printing/str.py
+index cc1d19fcc..731344573 100644
+--- a/sympy/printing/str.py
++++ b/sympy/printing/str.py
+@@ -214,8 +214,9 @@ def _print_LatticeOp(self, expr):
+         return expr.func.__name__ + "(%s)" % ", ".join(self._print(arg) for arg in args)
+ 
+     def _print_Limit(self, expr):
+-        e, z, z0, dir = expr.args
+-        if str(dir) == "+":
++        e, z, z0 = map(self._print, expr.args[:3])
++        dir = str(expr.args[3])
++        if dir == "+":
+             return "Limit(%s, %s, %s)" % (e, z, z0)
+         else:
+             return "Limit(%s, %s, %s, dir='%s')" % (e, z, z0, dir)
+@@ -630,7 +631,8 @@ def _print_Relational(self, expr):
+         }
+ 
+         if expr.rel_op in charmap:
+-            return '%s(%s, %s)' % (charmap[expr.rel_op], expr.lhs, expr.rhs)
++            return '%s(%s, %s)' % (charmap[expr.rel_op],
++                                   self._print(expr.lhs), self._print(expr.rhs))
+ 
+         return '%s %s %s' % (self.parenthesize(expr.lhs, precedence(expr)),
+                            self._relationals.get(expr.rel_op) or expr.rel_op,
+diff --git a/sympy/printing/tests/test_python.py b/sympy/printing/tests/test_python.py
+index b059fbded..b1d747b42 100644
+--- a/sympy/printing/tests/test_python.py
++++ b/sympy/printing/tests/test_python.py
+@@ -1,6 +1,6 @@
+ # -*- coding: utf-8 -*-
+ 
+-from sympy import (Symbol, symbols, oo, limit, Rational, Integral, Derivative,
++from sympy import (Symbol, symbols, oo, limit, Limit, Rational, Integral, Derivative,
+     log, exp, sqrt, pi, Function, sin, Eq, Ge, Le, Gt, Lt, Ne, Abs, conjugate,
+     I, Matrix)
+ 
+@@ -80,12 +80,19 @@ def test_python_keyword_function_name_escaping():
+ 
+ 
+ def test_python_relational():
+-    assert python(Eq(x, y)) == "e = Eq(x, y)"
++    assert python(Eq(x, y)) == "x = Symbol('x')\ny = Symbol('y')\ne = Eq(x, y)"
+     assert python(Ge(x, y)) == "x = Symbol('x')\ny = Symbol('y')\ne = x >= y"
+     assert python(Le(x, y)) == "x = Symbol('x')\ny = Symbol('y')\ne = x <= y"
+     assert python(Gt(x, y)) == "x = Symbol('x')\ny = Symbol('y')\ne = x > y"
+     assert python(Lt(x, y)) == "x = Symbol('x')\ny = Symbol('y')\ne = x < y"
+-    assert python(Ne(x/(y + 1), y**2)) in ["e = Ne(x/(1 + y), y**2)", "e = Ne(x/(y + 1), y**2)"]
++    assert python(Ne(x/(y + 1), y**2)) in [
++        "x = Symbol('x')\ny = Symbol('y')\ne = Ne(x/(1 + y), y**2)",
++        "x = Symbol('x')\ny = Symbol('y')\ne = Ne(x/(y + 1), y**2)"]
++
++
++def test_python_limit():
++    assert python(Limit(x, x, Rational(1, 2), dir='-')) == (
++        "x = Symbol('x')\ne = Limit(x, x, Rational(1, 2), dir='-')")
+ 
+ 
+ def test_python_functions():
+diff --git a/sympy/printing/tests/test_str.py b/sympy/printing/tests/test_str.py
+index 95e13e70f..8ac6babb4 100644
+--- a/sympy/printing/tests/test_str.py
++++ b/sympy/printing/tests/test_str.py
+@@ -183,6 +183,10 @@ def test_Limit():
+     assert str(Limit(1/x, x, 0)) == "Limit(1/x, x, 0)"
+     assert str(
+         Limit(sin(x)/x, x, y, dir="-")) == "Limit(sin(x)/x, x, y, dir='-')"
++    assert sstr(Limit(x + S.Half, x, S.Half), sympy_integers=True) == (
++        "Limit(x + S(1)/2, x, S(1)/2)")
++    assert sstr(Limit(x, x, S.Half, dir='-'), sympy_integers=True) == (
++        "Limit(x, x, S(1)/2, dir='-')")
+ 
+ 
+ def test_list():
+@@ -516,6 +520,10 @@ def test_Relational():
+     assert str(Rel(x, y, ':=')) == "Assignment(x, y)"
+     assert str(Eq(x, 1) | Eq(x, 2)) == "Eq(x, 1) | Eq(x, 2)"
+     assert str(Ne(x, 1) & Ne(x, 2)) == "Ne(x, 1) & Ne(x, 2)"
++    assert sstr(Eq(x, S.Half), sympy_integers=True) == "Eq(x, S(1)/2)"
++    assert sstr(Ne(S.Half, x), sympy_integers=True) == "Ne(S(1)/2, x)"
++    assert sstr(Rel(x, S.Half, ':='), sympy_integers=True) == (
++        "Assignment(x, S(1)/2)")
+ 
+ 
+ def test_CRootOf():

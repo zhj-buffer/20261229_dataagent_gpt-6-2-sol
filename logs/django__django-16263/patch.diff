@@ -1,0 +1,155 @@
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index 9735ce10c8..d0d165a78d 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -435,32 +435,43 @@ class Query(BaseExpression):
+         annotation.set_source_expressions(new_exprs)
+         return annotation, col_cnt
+ 
++    @classmethod
++    def _gen_annotation_refs(cls, expressions):
++        for expression in expressions:
++            if isinstance(expression, Ref):
++                yield expression.refs
++            elif isinstance(expression, F):
++                yield expression.name
++            elif hasattr(expression, "get_source_expressions"):
++                yield from cls._gen_annotation_refs(
++                    expression.get_source_expressions()
++                )
++
+     def get_aggregation(self, using, added_aggregate_names):
+         """
+         Return the dictionary with the values of the existing aggregations.
+         """
+         if not self.annotation_select:
+             return {}
+-        existing_annotations = [
+-            annotation
++        has_existing_aggregation = any(
++            getattr(annotation, "contains_aggregate", True)
+             for alias, annotation in self.annotations.items()
+             if alias not in added_aggregate_names
+-        ]
+-        # Decide if we need to use a subquery.
+-        #
+-        # Existing annotations would cause incorrect results as get_aggregation()
+-        # must produce just one result and thus must not use GROUP BY. But we
+-        # aren't smart enough to remove the existing annotations from the
+-        # query, so those would force us to use GROUP BY.
++        )
++        aggregates = [self.annotations[alias] for alias in added_aggregate_names]
++        # Existing grouping or references to selected annotations must be
++        # evaluated in a subquery before applying the outer aggregates.
+         #
+         # If the query has limit or distinct, or uses set operations, then
+         # those operations must be done in a subquery so that the query
+         # aggregates on the limit and/or distinct results instead of applying
+         # the distinct and limit after the aggregation.
+         if (
+-            isinstance(self.group_by, tuple)
++            self.group_by is not None
+             or self.is_sliced
+-            or existing_annotations
++            or has_existing_aggregation
++            or self.where.contains_over_clause
++            or any(self._gen_annotation_refs(aggregates))
+             or self.distinct
+             or self.combinator
+         ):
+@@ -482,12 +493,7 @@ class Query(BaseExpression):
+                 # query is grouped by the main model's primary key. However,
+                 # clearing the select clause can alter results if distinct is
+                 # used.
+-                has_existing_aggregate_annotations = any(
+-                    annotation
+-                    for annotation in existing_annotations
+-                    if getattr(annotation, "contains_aggregate", True)
+-                )
+-                if inner_query.default_cols and has_existing_aggregate_annotations:
++                if inner_query.default_cols and has_existing_aggregation:
+                     inner_query.group_by = (
+                         self.model._meta.pk.get_col(inner_query.get_initial_alias()),
+                     )
+@@ -509,19 +515,19 @@ class Query(BaseExpression):
+                     annotation_select_mask.remove(alias)
+                 # Make sure the annotation_select wont use cached results.
+                 inner_query.set_annotation_mask(inner_query.annotation_select_mask)
++            if not inner_query.distinct and not inner_query.combinator:
++                inner_query._mask_unused_annotations(outer_query.annotations.values())
+             if (
+                 inner_query.select == ()
+                 and not inner_query.default_cols
+                 and not inner_query.annotation_select_mask
+             ):
+-                # In case of Model.objects[0:3].count(), there would be no
+-                # field selected in the inner query, yet we must use a subquery.
+-                # So, make sure at least one field is selected.
+-                inner_query.select = (
+-                    self.model._meta.pk.get_col(inner_query.get_initial_alias()),
+-                )
++                # For a sliced or grouped count, no columns may be needed,
++                # but the inner query must still select something.
++                inner_query.select = (Value(1),)
+         else:
+             outer_query = self
++            self.set_annotation_mask(added_aggregate_names)
+             self.select = ()
+             self.default_cols = False
+             self.extra = {}
+@@ -545,6 +551,55 @@ class Query(BaseExpression):
+ 
+         return dict(zip(outer_query.annotation_select, result))
+ 
++    def _mask_unused_annotations(self, aggregates):
++        """Omit annotation projections that aren't needed to aggregate rows."""
++        # Keep aliases referenced by the outer aggregates or by clauses of
++        # the inner query. Expressions already inlined in those clauses don't
++        # need to be selected separately.
++        group_by = self.group_by
++        refs = set(self._gen_annotation_refs(chain(aggregates, (self.where,))))
++        if isinstance(group_by, tuple):
++            refs.update(self._gen_annotation_refs(group_by))
++        ordering = self.extra_order_by or self.order_by
++        if not ordering and self.default_ordering and (meta := self.get_meta()):
++            ordering = meta.ordering or ()
++        for item in ordering:
++            if isinstance(item, str):
++                refs.add(get_order_dir(item)[0])
++            else:
++                refs.update(self._gen_annotation_refs((item,)))
++        selected = self.annotation_select
++        mask = set()
++        while refs:
++            alias = refs.pop()
++            if alias in selected and alias not in mask:
++                mask.add(alias)
++                refs.update(self._gen_annotation_refs((selected[alias],)))
++        if group_by is not None:
++            # Even an unselected annotation can affect the number of groups.
++            group_by_cols = tuple(
++                col
++                for alias, annotation in selected.items()
++                if alias not in mask
++                for col in annotation.get_group_by_cols()
++            )
++            if group_by_cols:
++                self.group_by = (
++                    *(group_by if group_by is not True else ()),
++                    *group_by_cols,
++                )
++            elif group_by == ():
++                # Without grouping columns, the aggregate itself can reduce
++                # the inner query to a single row.
++                aggregate_aliases = [
++                    alias
++                    for alias, annotation in selected.items()
++                    if annotation.contains_aggregate
++                ]
++                if aggregate_aliases and mask.isdisjoint(aggregate_aliases):
++                    mask.add(aggregate_aliases[0])
++        self.set_annotation_mask(mask)
++
+     def get_count(self, using):
+         """
+         Perform a COUNT() query using the current filter constraints.

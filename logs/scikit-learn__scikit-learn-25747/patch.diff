@@ -1,0 +1,117 @@
+diff --git a/sklearn/tests/test_pipeline.py b/sklearn/tests/test_pipeline.py
+index fa7fa2ad2..17be65105 100644
+--- a/sklearn/tests/test_pipeline.py
++++ b/sklearn/tests/test_pipeline.py
+@@ -20,6 +20,7 @@ from sklearn.utils._testing import (
+     MinimalRegressor,
+     MinimalTransformer,
+ )
++from sklearn import config_context
+ from sklearn.exceptions import NotFittedError
+ from sklearn.model_selection import train_test_split
+ from sklearn.utils.validation import check_is_fitted
+@@ -1620,6 +1621,26 @@ def test_feature_union_set_output():
+     assert_array_equal(X_trans.index, X_test.index)
+ 
+ 
++def test_feature_union_pandas_output_aggregation():
++    """FeatureUnion preserves the index produced by an aggregating transformer."""
++    pd = pytest.importorskip("pandas")
++
++    class Aggregator(TransformerMixin, BaseEstimator):
++        def fit(self, X, y=None):
++            return self
++
++        def transform(self, X):
++            return X.groupby("group")["value"].sum()
++
++    X = pd.DataFrame({"group": ["a", "b", "a"], "value": [1, 2, 3]})
++    expected = pd.DataFrame({"value": [4, 2]}, index=pd.Index(["a", "b"], name="group"))
++
++    union = make_union(Aggregator())
++    with config_context(transform_output="pandas"):
++        pd.testing.assert_frame_equal(union.fit_transform(X), expected)
++        pd.testing.assert_frame_equal(union.transform(X), expected)
++
++
+ def test_feature_union_getitem():
+     """Check FeatureUnion.__getitem__ returns expected results."""
+     scalar = StandardScaler()
+diff --git a/sklearn/utils/_set_output.py b/sklearn/utils/_set_output.py
+index 335773c6a..725fd8c94 100644
+--- a/sklearn/utils/_set_output.py
++++ b/sklearn/utils/_set_output.py
+@@ -15,26 +15,25 @@ def _wrap_in_pandas_container(
+ ):
+     """Create a Pandas DataFrame.
+ 
+-    If `data_to_wrap` is a DataFrame, then the `columns` and `index` will be changed
+-    inplace. If `data_to_wrap` is a ndarray, then a new DataFrame is created with
+-    `columns` and `index`.
++    If `data_to_wrap` is a DataFrame, its columns may be changed inplace, but
++    its index is preserved. A Series is converted to a DataFrame with its index
++    preserved. For a ndarray, a new DataFrame is created with `columns` and
++    `index`.
+ 
+     Parameters
+     ----------
+-    data_to_wrap : {ndarray, dataframe}
++    data_to_wrap : {ndarray, dataframe, series}
+         Data to be wrapped as pandas dataframe.
+ 
+     columns : callable, ndarray, or None
+         The column names or a callable that returns the column names. The
+         callable is useful if the column names require some computation.
+         If `columns` is a callable that raises an error, `columns` will have
+-        the same semantics as `None`. If `None` and `data_to_wrap` is already a
+-        dataframe, then the column names are not changed. If `None` and
+-        `data_to_wrap` is **not** a dataframe, then columns are
+-        `range(n_features)`.
++        the same semantics as `None`. If `None`, pandas inputs keep their column names
++        (or the Series name), and ndarray inputs get `range(n_features)`.
+ 
+     index : array-like, default=None
+-        Index for data.
++        Index for the new DataFrame when wrapping an ndarray.
+ 
+     Returns
+     -------
+@@ -52,11 +51,12 @@ def _wrap_in_pandas_container(
+ 
+     pd = check_pandas_support("Setting output container to 'pandas'")
+ 
++    if isinstance(data_to_wrap, pd.Series):
++        data_to_wrap = data_to_wrap.to_frame()
++
+     if isinstance(data_to_wrap, pd.DataFrame):
+         if columns is not None:
+             data_to_wrap.columns = columns
+-        if index is not None:
+-            data_to_wrap.index = index
+         return data_to_wrap
+ 
+     return pd.DataFrame(data_to_wrap, index=index, columns=columns)
+diff --git a/sklearn/utils/tests/test_set_output.py b/sklearn/utils/tests/test_set_output.py
+index ac73ca094..1469b27ef 100644
+--- a/sklearn/utils/tests/test_set_output.py
++++ b/sklearn/utils/tests/test_set_output.py
+@@ -24,8 +24,8 @@ def test__wrap_in_pandas_container_dense():
+     assert_array_equal(dense_named.index, index)
+ 
+ 
+-def test__wrap_in_pandas_container_dense_update_columns_and_index():
+-    """Check that _wrap_in_pandas_container overrides columns and index."""
++def test__wrap_in_pandas_container_dense_preserve_index():
++    """Check that wrapping a DataFrame updates columns but preserves its index."""
+     pd = pytest.importorskip("pandas")
+     X_df = pd.DataFrame([[1, 0, 3], [0, 0, 1]], columns=["a", "b", "c"])
+     new_columns = np.asarray(["f0", "f1", "f2"], dtype=object)
+@@ -33,7 +33,7 @@ def test__wrap_in_pandas_container_dense_update_columns_and_index():
+ 
+     new_df = _wrap_in_pandas_container(X_df, columns=new_columns, index=new_index)
+     assert_array_equal(new_df.columns, new_columns)
+-    assert_array_equal(new_df.index, new_index)
++    assert_array_equal(new_df.index, [0, 1])
+ 
+ 
+ def test__wrap_in_pandas_container_error_validation():

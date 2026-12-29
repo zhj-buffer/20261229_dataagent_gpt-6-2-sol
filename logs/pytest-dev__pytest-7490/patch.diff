@@ -1,0 +1,30 @@
+diff --git a/src/_pytest/skipping.py b/src/_pytest/skipping.py
+index 335e10996..9ccd502a1 100755
+--- a/src/_pytest/skipping.py
++++ b/src/_pytest/skipping.py
+@@ -246,16 +246,21 @@ def pytest_runtest_setup(item: Item) -> None:
+ 
+ @hookimpl(hookwrapper=True)
+ def pytest_runtest_call(item: Item) -> Generator[None, None, None]:
+-    xfailed = item._store.get(xfailed_key, None)
+-    if xfailed is None:
+-        item._store[xfailed_key] = xfailed = evaluate_xfail_marks(item)
+-
++    xfailed = None
+     if not item.config.option.runxfail:
++        xfailed = item._store.get(xfailed_key, None)
++        if xfailed is None:
++            item._store[xfailed_key] = xfailed = evaluate_xfail_marks(item)
++
+         if xfailed and not xfailed.run:
+             xfail("[NOTRUN] " + xfailed.reason)
+ 
+     yield
+ 
++    if not item.config.option.runxfail and xfailed is None:
++        # The test may have added an xfail marker during the call.
++        item._store[xfailed_key] = evaluate_xfail_marks(item)
++
+ 
+ @hookimpl(hookwrapper=True)
+ def pytest_runtest_makereport(item: Item, call: CallInfo[None]):

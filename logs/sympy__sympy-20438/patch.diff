@@ -1,0 +1,121 @@
+diff --git a/sympy/core/relational.py b/sympy/core/relational.py
+index e2e0b7fbcc..92816e4309 100644
+--- a/sympy/core/relational.py
++++ b/sympy/core/relational.py
+@@ -302,8 +302,11 @@ def equals(self, other, failing_expression=False):
+ 
+     def _eval_simplify(self, **kwargs):
+         from .add import Add
+-        r = self
+-        r = r.func(*[i.simplify(**kwargs) for i in r.args])
++        r = self.func(*[i.simplify(**kwargs) for i in self.args])
++        if not all(isinstance(arg, Expr) for arg in self.args):
++            # Non-expressions, such as sets, do not support algebraic
++            # simplification and may not be safe to pass to count_ops.
++            return r.canonical
+         if r.is_Relational:
+             dif = r.lhs - r.rhs
+             # replace dif with a valid Number that will
+@@ -562,6 +565,8 @@ def _eval_simplify(self, **kwargs):
+         e = super()._eval_simplify(**kwargs)
+         if not isinstance(e, Equality):
+             return e
++        if not all(isinstance(arg, Expr) for arg in e.args):
++            return e.canonical
+         free = self.free_symbols
+         if len(free) == 1:
+             try:
+@@ -666,7 +671,7 @@ def binary_symbols(self):
+ 
+     def _eval_simplify(self, **kwargs):
+         # simplify as an equality
+-        eq = Equality(*self.args)._eval_simplify(**kwargs)
++        eq = Equality(*self.args, evaluate=False)._eval_simplify(**kwargs)
+         if isinstance(eq, Equality):
+             # send back Ne with the new args
+             return self.func(*eq.args)
+diff --git a/sympy/sets/fancysets.py b/sympy/sets/fancysets.py
+index 295e2e7e7c..c3fa968e75 100644
+--- a/sympy/sets/fancysets.py
++++ b/sympy/sets/fancysets.py
+@@ -729,7 +729,11 @@ def size(self):
+     def is_finite_set(self):
+         if self.start.is_integer and self.stop.is_integer:
+             return True
+-        return self.size.is_finite
++        try:
++            return self.size.is_finite
++        except ValueError:
++            # The size of a symbolic range may be undetermined.
++            return None
+ 
+     def __bool__(self):
+         return self.start != self.stop
+diff --git a/sympy/sets/handlers/comparison.py b/sympy/sets/handlers/comparison.py
+index 6f7a19fccf..72775a3c80 100644
+--- a/sympy/sets/handlers/comparison.py
++++ b/sympy/sets/handlers/comparison.py
+@@ -40,6 +40,11 @@ def all_in_both():
+     return tfn[fuzzy_and(all_in_both())]
+ 
+ 
++@dispatch(ProductSet, FiniteSet) # type:ignore
++def _eval_is_eq(lhs, rhs): # noqa: F811
++    return fuzzy_and(a.is_subset(b) for a, b in ((lhs, rhs), (rhs, lhs)))
++
++
+ @dispatch(ProductSet, ProductSet) # type:ignore
+ def _eval_is_eq(lhs, rhs): # noqa: F811
+     if len(lhs.sets) != len(rhs.sets):
+diff --git a/sympy/sets/handlers/issubset.py b/sympy/sets/handlers/issubset.py
+index fdca06025a..f45e473e27 100644
+--- a/sympy/sets/handlers/issubset.py
++++ b/sympy/sets/handlers/issubset.py
+@@ -1,7 +1,8 @@
+ from sympy import S, Symbol
++from sympy.core.containers import Tuple
+ from sympy.core.logic import fuzzy_and, fuzzy_bool, fuzzy_not, fuzzy_or
+ from sympy.core.relational import Eq
+-from sympy.sets.sets import FiniteSet, Interval, Set, Union
++from sympy.sets.sets import FiniteSet, Interval, ProductSet, Set, Union
+ from sympy.sets.fancysets import Complexes, Reals, Range, Rationals
+ from sympy.multipledispatch import dispatch
+ 
+@@ -12,6 +13,15 @@
+ def is_subset_sets(a, b): # noqa:F811
+     return None
+ 
++@dispatch(ProductSet, FiniteSet)  # type: ignore # noqa:F811
++def is_subset_sets(a, b): # noqa:F811
++    if a.is_iterable and a.is_finite_set is True:
++        try:
++            return fuzzy_and(b._contains(Tuple(*element)) for element in a)
++        except (TypeError, ValueError):
++            # A finite symbolic factor need not be enumerable.
++            pass
++
+ @dispatch(Interval, Interval)  # type: ignore # noqa:F811
+ def is_subset_sets(a, b): # noqa:F811
+     # This is correct but can be made more comprehensive...
+diff --git a/sympy/sets/sets.py b/sympy/sets/sets.py
+index 3c4aa86e36..00e23aa3dd 100644
+--- a/sympy/sets/sets.py
++++ b/sympy/sets/sets.py
+@@ -843,6 +843,17 @@ def __iter__(self):
+         """
+         return iproduct(*self.sets)
+ 
++    def _eval_rewrite_as_FiniteSet(self, *sets, **kwargs):
++        product = ProductSet(*sets)
++        if product.is_FiniteSet:
++            return product
++        if product.is_iterable and product.is_finite_set is True:
++            try:
++                return FiniteSet(*iter(product))
++            except (TypeError, ValueError):
++                # Some finite symbolic sets cannot be enumerated.
++                pass
++
+     @property
+     def is_empty(self):
+         return fuzzy_or(s.is_empty for s in self.sets)

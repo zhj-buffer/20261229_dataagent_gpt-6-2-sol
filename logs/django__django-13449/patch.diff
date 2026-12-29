@@ -1,0 +1,43 @@
+diff --git a/django/db/models/expressions.py b/django/db/models/expressions.py
+index 90d90119d0..aaa5dafefc 100644
+--- a/django/db/models/expressions.py
++++ b/django/db/models/expressions.py
+@@ -20,8 +20,12 @@ class SQLiteNumericMixin:
+     Some expressions with output_field=DecimalField() must be cast to
+     numeric to be properly filtered.
+     """
++    _cast_sqlite_numeric = True
++
+     def as_sqlite(self, compiler, connection, **extra_context):
+         sql, params = self.as_sql(compiler, connection, **extra_context)
++        if not self._cast_sqlite_numeric:
++            return sql, params
+         try:
+             if self.output_field.get_internal_type() == 'DecimalField':
+                 sql = 'CAST(%s AS NUMERIC)' % sql
+@@ -1253,7 +1257,7 @@ class OrderBy(BaseExpression):
+         self.descending = True
+ 
+ 
+-class Window(Expression):
++class Window(SQLiteNumericMixin, Expression):
+     template = '%(expression)s OVER (%(window)s)'
+     # Although the main expression may either be an aggregate or an
+     # expression with an aggregate function, the GROUP BY that will
+@@ -1332,6 +1336,16 @@ class Window(Expression):
+             'window': ''.join(window_sql).strip()
+         }, params
+ 
++    def as_sqlite(self, compiler, connection):
++        if isinstance(self.source_expression, SQLiteNumericMixin):
++            # CAST must wrap the whole window expression, not the function
++            # before the OVER clause.
++            clone = self.copy()
++            clone.source_expression = self.source_expression.copy()
++            clone.source_expression._cast_sqlite_numeric = False
++            return super(Window, clone).as_sqlite(compiler, connection)
++        return super().as_sqlite(compiler, connection)
++
+     def __str__(self):
+         return '{} OVER ({}{}{})'.format(
+             str(self.source_expression),

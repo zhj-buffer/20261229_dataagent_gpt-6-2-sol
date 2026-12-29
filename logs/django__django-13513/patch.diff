@@ -1,0 +1,77 @@
+diff --git a/django/views/debug.py b/django/views/debug.py
+index 7a89f7bd15..5f2c8e0a89 100644
+--- a/django/views/debug.py
++++ b/django/views/debug.py
+@@ -323,7 +323,7 @@ class ExceptionReporter:
+         # Check whether exception info is available
+         if self.exc_type:
+             c['exception_type'] = self.exc_type.__name__
+-        if self.exc_value:
++        if self.exc_value is not None:
+             c['exception_value'] = str(self.exc_value)
+         if frames:
+             c['lastframe'] = frames[-1]
+@@ -397,14 +397,15 @@ class ExceptionReporter:
+     def get_traceback_frames(self):
+         def explicit_or_implicit_cause(exc_value):
+             explicit = getattr(exc_value, '__cause__', None)
+-            suppress_context = getattr(exc_value, '__suppress_context__', None)
+-            implicit = getattr(exc_value, '__context__', None)
+-            return explicit or (None if suppress_context else implicit)
++            if explicit is not None:
++                return explicit
++            if not getattr(exc_value, '__suppress_context__', False):
++                return getattr(exc_value, '__context__', None)
+ 
+         # Get the exception and all its causes
+         exceptions = []
+         exc_value = self.exc_value
+-        while exc_value:
++        while exc_value is not None:
+             exceptions.append(exc_value)
+             exc_value = explicit_or_implicit_cause(exc_value)
+             if exc_value in exceptions:
+@@ -446,7 +447,7 @@ class ExceptionReporter:
+                 post_context = []
+             frames.append({
+                 'exc_cause': explicit_or_implicit_cause(exc_value),
+-                'exc_cause_explicit': getattr(exc_value, '__cause__', True),
++                'exc_cause_explicit': getattr(exc_value, '__cause__', None) is not None,
+                 'tb': tb,
+                 'type': 'django' if module_name.startswith('django.') else 'user',
+                 'filename': filename,
+diff --git a/django/views/templates/technical_500.html b/django/views/templates/technical_500.html
+index f0cadf03bd..4e7c4b860d 100644
+--- a/django/views/templates/technical_500.html
++++ b/django/views/templates/technical_500.html
+@@ -215,7 +215,7 @@
+   <div id="browserTraceback">
+     <ul class="traceback">
+       {% for frame in frames %}
+-        {% ifchanged frame.exc_cause %}{% if frame.exc_cause %}
++        {% ifchanged frame.exc_cause %}{% if frame.exc_cause is not None %}
+           <li><h3>
+           {% if frame.exc_cause_explicit %}
+             The above exception ({{ frame.exc_cause|force_escape }}) was the direct cause of the following exception:
+@@ -315,7 +315,7 @@ In template {{ template_info.name }}, error at line {{ template_info.line }}
+ {% for source_line in template_info.source_lines %}{% if source_line.0 == template_info.line %}   {{ source_line.0 }} : {{ template_info.before }} {{ template_info.during }} {{ template_info.after }}{% else %}   {{ source_line.0 }} : {{ source_line.1 }}{% endif %}{% endfor %}{% endif %}
+ 
+ Traceback (most recent call last):{% for frame in frames %}
+-{% ifchanged frame.exc_cause %}{% if frame.exc_cause %}{% if frame.exc_cause_explicit %}
++{% ifchanged frame.exc_cause %}{% if frame.exc_cause is not None %}{% if frame.exc_cause_explicit %}
+ The above exception ({{ frame.exc_cause|force_escape }}) was the direct cause of the following exception:
+ {% else %}
+ During handling of the above exception ({{ frame.exc_cause|force_escape }}), another exception occurred:
+diff --git a/django/views/templates/technical_500.txt b/django/views/templates/technical_500.txt
+index 71a6e150d8..5cbbe99a89 100644
+--- a/django/views/templates/technical_500.txt
++++ b/django/views/templates/technical_500.txt
+@@ -28,7 +28,7 @@ In template {{ template_info.name }}, error at line {{ template_info.line }}
+ {% for source_line in template_info.source_lines %}{% if source_line.0 == template_info.line %}   {{ source_line.0 }} : {{ template_info.before }} {{ template_info.during }} {{ template_info.after }}{% else %}   {{ source_line.0 }} : {{ source_line.1 }}{% endif %}{% endfor %}{% endif %}{% if frames %}
+ 
+ Traceback (most recent call last):
+-{% for frame in frames %}{% ifchanged frame.exc_cause %}{% if frame.exc_cause %}
++{% for frame in frames %}{% ifchanged frame.exc_cause %}{% if frame.exc_cause is not None %}
+ {% if frame.exc_cause_explicit %}The above exception ({{ frame.exc_cause }}) was the direct cause of the following exception:{% else %}During handling of the above exception ({{ frame.exc_cause }}), another exception occurred:{% endif %}
+ {% endif %}{% endifchanged %}  File "{{ frame.filename }}"{% if frame.context_line %}, line {{ frame.lineno }}{% endif %}, in {{ frame.function }}
+ {% if frame.context_line %}    {% spaceless %}{{ frame.context_line }}{% endspaceless %}{% endif %}

@@ -1,0 +1,92 @@
+diff --git a/sphinx/domains/cpp.py b/sphinx/domains/cpp.py
+index fe52d881d..04a3fc951 100644
+--- a/sphinx/domains/cpp.py
++++ b/sphinx/domains/cpp.py
+@@ -298,6 +298,9 @@ T = TypeVar('T')
+ 
+ _string_re = re.compile(r"[LuU8]?('([^'\\]*(?:\\.[^'\\]*)*)'"
+                         r'|"([^"\\]*(?:\\.[^"\\]*)*)")', re.S)
++_literal_suffix_re = re.compile(r'[a-zA-Z_][a-zA-Z0-9_]*\b')
++_integer_suffix_re = re.compile(r'(?:[uU](?:ll|LL|[lL])?|(?:ll|LL|[lL])[uU]?)')
++_float_suffix_re = re.compile(r'[fFlL]')
+ _visibility_re = re.compile(r'\b(public|private|protected)\b')
+ _operator_re = re.compile(r'''(?x)
+         \[\s*\]
+@@ -882,6 +885,25 @@ class ASTCharLiteral(ASTLiteral):
+         signode.append(nodes.Text(txt, txt))
+ 
+ 
++class ASTUserDefinedLiteral(ASTLiteral):
++    def __init__(self, literal: ASTLiteral, suffix: ASTIdentifier) -> None:
++        self.literal = literal
++        self.suffix = suffix
++
++    def _stringify(self, transform: StringifyTransform) -> str:
++        return transform(self.literal) + transform(self.suffix)
++
++    def get_id(self, version: int) -> str:
++        operator = ASTOperatorLiteral(self.suffix)
++        return 'clL_Z%sE%sE' % (operator.get_id(version), self.literal.get_id(version))
++
++    def describe_signature(self, signode: TextElement, mode: str,
++                           env: "BuildEnvironment", symbol: "Symbol") -> None:
++        self.literal.describe_signature(signode, mode, env, symbol)
++        suffix_mode = 'markType' if mode == 'markType' else 'noneIsName'
++        self.suffix.describe_signature(signode, suffix_mode, env, 'operator""', '', symbol)
++
++
+ class ASTThisLiteral(ASTExpression):
+     def _stringify(self, transform: StringifyTransform) -> str:
+         return "this"
+@@ -4658,33 +4680,45 @@ class DefinitionParser(BaseParser):
+             return ASTBooleanLiteral(True)
+         if self.skip_word('false'):
+             return ASTBooleanLiteral(False)
++        pos = self.pos
+         for regex in [float_literal_re, binary_literal_re, hex_literal_re,
+                       integer_literal_re, octal_literal_re]:
+-            pos = self.pos
+             if self.match(regex):
+-                while self.current_char in 'uUlLfF':
+-                    self.pos += 1
++                suffix_pos = self.pos
++                if self.match(_literal_suffix_re):
++                    # A built-in suffix takes precedence only if it is the whole suffix.
++                    suffix = self.matched_text
++                    builtin = (_float_suffix_re if regex is float_literal_re
++                               else _integer_suffix_re)
++                    if not builtin.fullmatch(suffix):
++                        literal = ASTNumberLiteral(self.definition[pos:suffix_pos])
++                        return ASTUserDefinedLiteral(literal, ASTIdentifier(suffix))
+                 return ASTNumberLiteral(self.definition[pos:self.pos])
+ 
+         string = self._parse_string()
+         if string is not None:
+-            return ASTStringLiteral(string)
++            return self._parse_literal_suffix(ASTStringLiteral(string))
+ 
+         # character-literal
+         if self.match(char_literal_re):
+             prefix = self.last_match.group(1)  # may be None when no prefix
+             data = self.last_match.group(2)
+             try:
+-                return ASTCharLiteral(prefix, data)
++                literal = ASTCharLiteral(prefix, data)
+             except UnicodeDecodeError as e:
+                 self.fail("Can not handle character literal. Internal error was: %s" % e)
+             except UnsupportedMultiCharacterCharLiteral:
+                 self.fail("Can not handle character literal"
+                           " resulting in multiple decoded characters.")
++            return self._parse_literal_suffix(literal)
+ 
+-        # TODO: user-defined lit
+         return None
+ 
++    def _parse_literal_suffix(self, literal: ASTLiteral) -> ASTLiteral:
++        if self.match(_literal_suffix_re):
++            return ASTUserDefinedLiteral(literal, ASTIdentifier(self.matched_text))
++        return literal
++
+     def _parse_fold_or_paren_expression(self) -> ASTExpression:
+         # "(" expression ")"
+         # fold-expression

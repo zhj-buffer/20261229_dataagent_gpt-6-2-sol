@@ -1,0 +1,51 @@
+diff --git a/lib/matplotlib/axes/_base.py b/lib/matplotlib/axes/_base.py
+index 90b0bf117e..6a02d21b1f 100644
+--- a/lib/matplotlib/axes/_base.py
++++ b/lib/matplotlib/axes/_base.py
+@@ -1308,7 +1308,17 @@ class _AxesBase(martist.Artist):
+         self._get_patches_for_fill = _process_plot_var_args(self, 'fill')
+ 
+         self._gridOn = mpl.rcParams['axes.grid']
+-        self._children = []
++        # Detach discarded artists, not the axes and spines reset in place.
++        old_children, self._children = self._children, []
++        for artist in itertools.chain(
++                old_children, getattr(self, 'child_axes', ()),
++                (getattr(self, name, None) for name in
++                 ('legend_', 'title', '_left_title', '_right_title', 'patch'))):
++            if artist is not None:
++                artist._remove_method = None
++                artist.stale_callback = None
++                artist.axes = None
++                artist.figure = None
+         self._mouseover_set = _OrderedSet()
+         self.child_axes = []
+         self._current_image = None  # strictly for pyplot via _sci, _gci
+diff --git a/lib/matplotlib/figure.py b/lib/matplotlib/figure.py
+index 6c18ba1a64..4248459884 100644
+--- a/lib/matplotlib/figure.py
++++ b/lib/matplotlib/figure.py
+@@ -943,12 +943,22 @@ default: %(va)s
+         # first clear the axes in any subfigures
+         for subfig in self.subfigs:
+             subfig.clear(keep_observers=keep_observers)
++            subfig.figure = None
+         self.subfigs = []
+ 
+-        for ax in tuple(self.axes):  # Iterate over the copy.
++        axes = tuple(self.axes)
++        for ax in axes:
+             ax.clear()
+             self.delaxes(ax)  # Remove ax from self._axstack.
+ 
++        for artist in itertools.chain(
++                axes, self.artists, self.lines, self.patches, self.texts,
++                self.images, self.legends):
++            artist._remove_method = None
++            artist.stale_callback = None
++            artist.axes = None
++            artist.figure = None
++
+         self.artists = []
+         self.lines = []
+         self.patches = []

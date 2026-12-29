@@ -1,0 +1,126 @@
+diff --git a/django/db/backends/sqlite3/schema.py b/django/db/backends/sqlite3/schema.py
+index f0c81c123b..aaa67f259e 100644
+--- a/django/db/backends/sqlite3/schema.py
++++ b/django/db/backends/sqlite3/schema.py
+@@ -139,7 +139,7 @@ class DatabaseSchemaEditor(BaseDatabaseSchemaEditor):
+         else:
+             super().alter_field(model, old_field, new_field, strict=strict)
+ 
+-    def _remake_table(self, model, create_field=None, delete_field=None, alter_field=None):
++    def _remake_table(self, model, create_field=None, delete_field=None, alter_fields=()):
+         """
+         Shortcut to transform a model from old_model into new_model
+ 
+@@ -174,7 +174,7 @@ class DatabaseSchemaEditor(BaseDatabaseSchemaEditor):
+         # remove the old one
+         restore_pk_field = None
+         if getattr(create_field, 'primary_key', False) or (
+-                alter_field and getattr(alter_field[1], 'primary_key', False)):
++                any(new_field.primary_key for _, new_field in alter_fields)):
+             for name, field in list(body.items()):
+                 if field.primary_key:
+                     field.primary_key = False
+@@ -191,8 +191,7 @@ class DatabaseSchemaEditor(BaseDatabaseSchemaEditor):
+                     self.effective_default(create_field)
+                 )
+         # Add in any altered fields
+-        if alter_field:
+-            old_field, new_field = alter_field
++        for old_field, new_field in alter_fields:
+             body.pop(old_field.name, None)
+             mapping.pop(old_field.column, None)
+             body[new_field.name] = new_field
+@@ -359,7 +358,7 @@ class DatabaseSchemaEditor(BaseDatabaseSchemaEditor):
+                  new_field.remote_field and new_field.db_constraint)):
+             return self.execute(self._rename_field_sql(model._meta.db_table, old_field, new_field, new_type))
+         # Alter by remaking table
+-        self._remake_table(model, alter_field=(old_field, new_field))
++        self._remake_table(model, alter_fields=[(old_field, new_field)])
+         # Rebuild tables with FKs pointing to this field.
+         if new_field.unique and old_type != new_type:
+             related_models = set()
+@@ -386,16 +385,20 @@ class DatabaseSchemaEditor(BaseDatabaseSchemaEditor):
+     def _alter_many_to_many(self, model, old_field, new_field, strict):
+         """Alter M2Ms to repoint their to= endpoints."""
+         if old_field.remote_field.through._meta.db_table == new_field.remote_field.through._meta.db_table:
+-            # The field name didn't change, but some options did; we have to propagate this altering.
+-            self._remake_table(
+-                old_field.remote_field.through,
+-                alter_field=(
+-                    # We need the field that points to the target model, so we can tell alter_field to change it -
+-                    # this is m2m_reverse_field_name() (as opposed to m2m_field_name, which points to our model)
+-                    old_field.remote_field.through._meta.get_field(old_field.m2m_reverse_field_name()),
+-                    new_field.remote_field.through._meta.get_field(new_field.m2m_reverse_field_name()),
+-                ),
+-            )
++            old_through = old_field.remote_field.through
++            new_through = new_field.remote_field.through
++            alter_fields = [(
++                old_through._meta.get_field(old_field.m2m_reverse_field_name()),
++                new_through._meta.get_field(new_field.m2m_reverse_field_name()),
++            )]
++            # A self-referential M2M can have both columns renamed even
++            # when its table name stays the same.
++            if old_field.m2m_column_name() != new_field.m2m_column_name():
++                alter_fields.append((
++                    old_through._meta.get_field(old_field.m2m_field_name()),
++                    new_through._meta.get_field(new_field.m2m_field_name()),
++                ))
++            self._remake_table(old_through, alter_fields=alter_fields)
+             return
+ 
+         # Make a new through table
+diff --git a/django/db/migrations/operations/models.py b/django/db/migrations/operations/models.py
+index 982816be3a..a99b681346 100644
+--- a/django/db/migrations/operations/models.py
++++ b/django/db/migrations/operations/models.py
+@@ -320,14 +320,21 @@ class RenameModel(ModelOperation):
+         new_model = to_state.apps.get_model(app_label, self.new_name)
+         if self.allow_migrate_model(schema_editor.connection.alias, new_model):
+             old_model = from_state.apps.get_model(app_label, self.old_name)
+-            # Move the main table
+-            schema_editor.alter_db_table(
+-                new_model,
+-                old_model._meta.db_table,
+-                new_model._meta.db_table,
+-            )
+-            # Alter the fields pointing to us
++            old_table = old_model._meta.db_table
++            new_table = new_model._meta.db_table
++            table_renamed = old_table != new_table
++            if table_renamed:
++                schema_editor.alter_db_table(new_model, old_table, new_table)
++            elif self.old_name_lower == self.new_name_lower:
++                return
++            # Alter the fields pointing to us.
+             for related_object in old_model._meta.related_objects:
++                if not table_renamed and not (
++                    related_object.many_to_many and related_object.through._meta.auto_created
++                ):
++                    # Only implicit M2M columns depend on the model name
++                    # when its table name hasn't changed.
++                    continue
+                 if related_object.related_model == old_model:
+                     model = new_model
+                     related_key = (app_label, self.new_name_lower)
+@@ -351,14 +358,14 @@ class RenameModel(ModelOperation):
+                 # Skip self-referential fields as these are renamed above.
+                 if new_field.model == new_field.related_model or not new_field.remote_field.through._meta.auto_created:
+                     continue
+-                # Rename the M2M table that's based on this model's name.
+                 old_m2m_model = old_field.remote_field.through
+                 new_m2m_model = new_field.remote_field.through
+-                schema_editor.alter_db_table(
+-                    new_m2m_model,
+-                    old_m2m_model._meta.db_table,
+-                    new_m2m_model._meta.db_table,
+-                )
++                if old_m2m_model._meta.db_table != new_m2m_model._meta.db_table:
++                    schema_editor.alter_db_table(
++                        new_m2m_model,
++                        old_m2m_model._meta.db_table,
++                        new_m2m_model._meta.db_table,
++                    )
+                 # Rename the column in the M2M table that's based on this
+                 # model's name.
+                 schema_editor.alter_field(

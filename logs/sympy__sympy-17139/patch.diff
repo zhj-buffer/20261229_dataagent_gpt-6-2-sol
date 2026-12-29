@@ -1,0 +1,17 @@
+diff --git a/sympy/simplify/fu.py b/sympy/simplify/fu.py
+index ad1130ef96..19e7ccde3c 100644
+--- a/sympy/simplify/fu.py
++++ b/sympy/simplify/fu.py
+@@ -498,10 +498,10 @@ def _f(rv):
+         # or only those expressible as powers of 2. Also, should it only
+         # make the changes in powers that appear in sums -- making an isolated
+         # change is not going to allow a simplification as far as I can tell.
+-        if not (rv.is_Pow and rv.base.func == f):
++        if not (rv.is_Pow and rv.base.func == f and rv.exp.is_Integer):
+             return rv
+ 
+-        if (rv.exp < 0) == True:
++        if rv.exp < 0:
+             return rv
+         if (rv.exp > max) == True:
+             return rv

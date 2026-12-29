@@ -1,0 +1,92 @@
+diff --git a/django/contrib/admin/options.py b/django/contrib/admin/options.py
+index 5240b07cd6..9a4505dfd3 100644
+--- a/django/contrib/admin/options.py
++++ b/django/contrib/admin/options.py
+@@ -453,6 +453,7 @@ class BaseModelAdmin(metaclass=forms.MediaDefiningClass):
+                 return True
+ 
+         relation_parts = []
++        field_parts = []
+         prev_field = None
+         for part in lookup.split(LOOKUP_SEP):
+             try:
+@@ -464,10 +465,13 @@ class BaseModelAdmin(metaclass=forms.MediaDefiningClass):
+             # It is allowed to filter on values that would be found from local
+             # model anyways. For example, if you filter on employee__department__id,
+             # then the id value would be found already from employee__department_id.
+-            if not prev_field or (
+-                prev_field.is_relation
+-                and field not in prev_field.path_infos[-1].target_fields
+-            ):
++            field_parts.append(part)
++            is_target_field = (
++                prev_field is not None
++                and prev_field.is_relation
++                and field in prev_field.path_infos[-1].target_fields
++            )
++            if not is_target_field:
+                 relation_parts.append(part)
+             if not getattr(field, "path_infos", None):
+                 # This is not a relational field, so further parts
+@@ -490,11 +494,16 @@ class BaseModelAdmin(metaclass=forms.MediaDefiningClass):
+             else:
+                 valid_lookups.add(filter_item)
+ 
+-        # Is it a valid relational lookup?
+-        return not {
++        # A target field can itself be a relation, so the configured filter
++        # may use the full field path rather than the shortened relation path.
++        lookup_paths = {
+             LOOKUP_SEP.join(relation_parts),
+             LOOKUP_SEP.join(relation_parts + [part]),
+-        }.isdisjoint(valid_lookups)
++            LOOKUP_SEP.join(field_parts),
++        }
++        if is_target_field:
++            lookup_paths.add(LOOKUP_SEP.join(field_parts[:-1]))
++        return not lookup_paths.isdisjoint(valid_lookups)
+ 
+     def to_field_allowed(self, request, to_field):
+         """
+diff --git a/tests/modeladmin/tests.py b/tests/modeladmin/tests.py
+index c6b4a565c8..b8f8d54339 100644
+--- a/tests/modeladmin/tests.py
++++ b/tests/modeladmin/tests.py
+@@ -154,6 +154,37 @@ class ModelAdminTests(TestCase):
+             ma.lookup_allowed("employee__department__code", "test_value"), True
+         )
+ 
++    @isolate_apps("modeladmin")
++    def test_lookup_allowed_foreign_primary_key(self):
++        class Country(models.Model):
++            pass
++
++        class Place(models.Model):
++            country = models.ForeignKey(Country, models.CASCADE)
++
++        class Restaurant(models.Model):
++            place = models.OneToOneField(Place, models.CASCADE, primary_key=True)
++
++        class Waiter(models.Model):
++            restaurant = models.ForeignKey(Restaurant, models.CASCADE)
++
++        class WaiterAdmin(ModelAdmin):
++            list_filter = ["restaurant__place__country"]
++
++        ma = WaiterAdmin(Waiter, self.site)
++        unfiltered = ModelAdmin(Waiter, self.site)
++        for lookup in (
++            "restaurant__place__country",
++            "restaurant__place__country__id__exact",
++            "restaurant__place__country__isnull",
++        ):
++            with self.subTest(lookup=lookup):
++                self.assertIs(ma.lookup_allowed(lookup, "1"), True)
++                self.assertIs(unfiltered.lookup_allowed(lookup, "1"), False)
++
++        # The restaurant's primary key is available locally.
++        self.assertIs(unfiltered.lookup_allowed("restaurant__place__exact", "1"), True)
++
+     def test_field_arguments(self):
+         # If fields is specified, fieldsets_add and fieldsets_change should
+         # just stick the fields into a formsets structure and return it.

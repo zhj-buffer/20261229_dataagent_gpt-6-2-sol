@@ -1,0 +1,24 @@
+diff --git a/sympy/simplify/sqrtdenest.py b/sympy/simplify/sqrtdenest.py
+index f0b7653ea8..ecd3cba7be 100644
+--- a/sympy/simplify/sqrtdenest.py
++++ b/sympy/simplify/sqrtdenest.py
+@@ -157,6 +157,9 @@ def _sqrt_match(p):
+     elif p.is_Add:
+         pargs = sorted(p.args, key=default_sort_key)
+         if all((x**2).is_Rational for x in pargs):
++            # Imaginary terms like I are not surds that split_surds can group.
++            if not all(x.is_real for x in pargs):
++                return []
+             r, b, a = split_surds(p)
+             res = a, b, r
+             return list(res)
+@@ -227,7 +230,8 @@ def _sqrtdenest0(expr):
+         if d is S.One:  # n is a square root
+             if n.base.is_Add:
+                 args = sorted(n.base.args, key=default_sort_key)
+-                if len(args) > 2 and all((x**2).is_Integer for x in args):
++                if len(args) > 2 and all(
++                        x.is_real and (x**2).is_Integer for x in args):
+                     try:
+                         return _sqrtdenest_rec(n)
+                     except SqrtdenestStopIteration:

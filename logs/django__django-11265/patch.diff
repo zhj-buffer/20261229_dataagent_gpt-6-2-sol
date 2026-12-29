@@ -1,0 +1,24 @@
+diff --git a/django/db/models/sql/query.py b/django/db/models/sql/query.py
+index d69c24419b..2f70544a79 100644
+--- a/django/db/models/sql/query.py
++++ b/django/db/models/sql/query.py
+@@ -1666,6 +1666,7 @@ class Query(BaseExpression):
+             filter_expr = (filter_lhs, OuterRef(filter_rhs.name))
+         # Generate the inner query.
+         query = Query(self.model)
++        query._filtered_relations = self._filtered_relations.copy()
+         query.add_filter(filter_expr)
+         query.clear_ordering(True)
+         # Try to have as simple as possible subquery -> trim leading joins from
+@@ -2119,6 +2120,11 @@ class Query(BaseExpression):
+             t for t in self.alias_map
+             if t in self._lookup_joins or t == self.base_table
+         ]
++        # Filtered joins may depend on the preceding joins when resolving
++        # their ON clauses, so keep the full lookup path in the subquery.
++        if any(self.alias_map[t].filtered_relation for t in lookup_tables[1:]):
++            self.set_select([self.get_meta().pk.get_col(self.base_table)])
++            return 'pk', False
+         for trimmed_paths, path in enumerate(all_paths):
+             if path.m2m:
+                 break

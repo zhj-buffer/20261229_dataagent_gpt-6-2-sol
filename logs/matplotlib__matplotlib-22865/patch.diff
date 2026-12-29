@@ -1,0 +1,68 @@
+diff --git a/lib/matplotlib/colorbar.py b/lib/matplotlib/colorbar.py
+index c59b0ac815..ac960b68e9 100644
+--- a/lib/matplotlib/colorbar.py
++++ b/lib/matplotlib/colorbar.py
+@@ -433,7 +433,7 @@ class Colorbar:
+         ax.add_artist(self._patch)
+ 
+         self.dividers = collections.LineCollection(
+-            [],
++            [], clip_on=False,
+             colors=[mpl.rcParams['axes.edgecolor']],
+             linewidths=[0.5 * mpl.rcParams['axes.linewidth']])
+         self.ax.add_collection(self.dividers)
+@@ -605,9 +605,6 @@ class Colorbar:
+         self.vmin, self.vmax = self._boundaries[self._inside][[0, -1]]
+         # Compute the X/Y mesh.
+         X, Y = self._mesh()
+-        # draw the extend triangles, and shrink the inner axes to accommodate.
+-        # also adds the outline path to self.outline spine:
+-        self._do_extends()
+         lower, upper = self.vmin, self.vmax
+         if self._long_axis().get_inverted():
+             # If the axis is inverted, we need to swap the vmin/vmax
+@@ -619,6 +616,9 @@ class Colorbar:
+             self.ax.set_ylim(0, 1)
+             self.ax.set_xlim(lower, upper)
+ 
++        # Draw the extensions, outline, and dividers using the current limits.
++        self._do_extends()
++
+         # set up the tick locators and formatters.  A bit complicated because
+         # boundary norms + uniform spacing requires a manual locator.
+         self.update_ticks()
+@@ -651,8 +651,24 @@ class Colorbar:
+             if not self.drawedges:
+                 if len(self._y) >= self.n_rasterize:
+                     self.solids.set_rasterized(True)
+-        self.dividers.set_segments(
+-            np.dstack([X, Y])[1:-1] if self.drawedges else [])
++
++    def _update_dividers(self):
++        if not self.drawedges:
++            self.dividers.set_segments([])
++            return
++        # Dividers are unclipped so their full width is visible at extensions.
++        # Omit boundaries outside the view and follow the ends of the outline.
++        lower, upper = sorted(self._long_axis().get_view_interval())
++        y = self._y[1:-1]
++        y = y[(lower < y) & (y < upper)]
++        if self.extend in ('min', 'both'):
++            y = np.r_[lower, y]
++        if self.extend in ('max', 'both'):
++            y = np.r_[y, upper]
++        X, Y = np.meshgrid([0., 1.], y)
++        if self.orientation == 'horizontal':
++            X, Y = Y, X
++        self.dividers.set_segments(np.dstack([X, Y]))
+ 
+     def _add_solids_patches(self, X, Y, C, mappable):
+         hatches = mappable.hatches * len(C)  # Have enough hatches.
+@@ -704,6 +720,7 @@ class Colorbar:
+         self.outline.set_xy(xyout)
+         if not self._filled:
+             return
++        self._update_dividers()
+ 
+         # Make extend triangles or rectangles filled patches.  These are
+         # defined in the outer parent axes' coordinates:
