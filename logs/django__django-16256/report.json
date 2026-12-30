@@ -3,7 +3,7 @@
         "patch_is_None": false,
         "patch_exists": true,
         "patch_successfully_applied": true,
-        "resolved": false,
+        "resolved": true,
         "infra_failure": false,
         "tests_status": {
             "FAIL_TO_PASS": {
@@ -13,13 +13,12 @@
                     "test_aget_or_create (async.test_async_related_managers.AsyncRelatedManagersOperationTest)",
                     "test_aget_or_create_reverse (async.test_async_related_managers.AsyncRelatedManagersOperationTest)",
                     "test_aupdate_or_create (async.test_async_related_managers.AsyncRelatedManagersOperationTest)",
-                    "test_aupdate_or_create_reverse (async.test_async_related_managers.AsyncRelatedManagersOperationTest)"
-                ],
-                "failure": [
+                    "test_aupdate_or_create_reverse (async.test_async_related_managers.AsyncRelatedManagersOperationTest)",
                     "test_generic_async_acreate (generic_relations.tests.GenericRelationsTests)",
                     "test_generic_async_aget_or_create (generic_relations.tests.GenericRelationsTests)",
                     "test_generic_async_aupdate_or_create (generic_relations.tests.GenericRelationsTests)"
-                ]
+                ],
+                "failure": []
             },
             "PASS_TO_PASS": {
                 "success": [

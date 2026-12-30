@@ -3,15 +3,15 @@
         "patch_is_None": false,
         "patch_exists": true,
         "patch_successfully_applied": true,
-        "resolved": false,
+        "resolved": true,
         "infra_failure": false,
         "tests_status": {
             "FAIL_TO_PASS": {
-                "success": [],
-                "failure": [
+                "success": [
                     "test_get_language_from_path_real (i18n.tests.MiscTests)",
                     "test_get_supported_language_variant_null (i18n.tests.MiscTests)"
-                ]
+                ],
+                "failure": []
             },
             "PASS_TO_PASS": {
                 "success": [

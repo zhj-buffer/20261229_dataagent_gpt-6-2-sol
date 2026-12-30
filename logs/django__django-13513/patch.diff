@@ -1,5 +1,5 @@
 diff --git a/django/views/debug.py b/django/views/debug.py
-index 7a89f7bd15..5f2c8e0a89 100644
+index 7a89f7bd15..9ec4dbb732 100644
 --- a/django/views/debug.py
 +++ b/django/views/debug.py
 @@ -323,7 +323,7 @@ class ExceptionReporter:
@@ -11,35 +11,95 @@ index 7a89f7bd15..5f2c8e0a89 100644
              c['exception_value'] = str(self.exc_value)
          if frames:
              c['lastframe'] = frames[-1]
-@@ -397,14 +397,15 @@ class ExceptionReporter:
+@@ -395,41 +395,39 @@ class ExceptionReporter:
+         return lower_bound, pre_context, context_line, post_context
+ 
      def get_traceback_frames(self):
-         def explicit_or_implicit_cause(exc_value):
-             explicit = getattr(exc_value, '__cause__', None)
+-        def explicit_or_implicit_cause(exc_value):
+-            explicit = getattr(exc_value, '__cause__', None)
 -            suppress_context = getattr(exc_value, '__suppress_context__', None)
 -            implicit = getattr(exc_value, '__context__', None)
 -            return explicit or (None if suppress_context else implicit)
-+            if explicit is not None:
-+                return explicit
-+            if not getattr(exc_value, '__suppress_context__', False):
-+                return getattr(exc_value, '__context__', None)
- 
-         # Get the exception and all its causes
+-
+-        # Get the exception and all its causes
++        # Collect the exception chain before rendering it oldest first.
          exceptions = []
++        seen = set()
          exc_value = self.exc_value
 -        while exc_value:
+-            exceptions.append(exc_value)
+-            exc_value = explicit_or_implicit_cause(exc_value)
+-            if exc_value in exceptions:
 +        while exc_value is not None:
-             exceptions.append(exc_value)
-             exc_value = explicit_or_implicit_cause(exc_value)
-             if exc_value in exceptions:
-@@ -446,7 +447,7 @@ class ExceptionReporter:
++            explicit = getattr(exc_value, '__cause__', None)
++            cause = explicit
++            if explicit is None and not getattr(exc_value, '__suppress_context__', False):
++                cause = getattr(exc_value, '__context__', None)
++            exceptions.append((exc_value, cause, explicit is not None))
++            seen.add(id(exc_value))
++            if cause is not None and id(cause) in seen:
+                 warnings.warn(
+                     "Cycle in the exception chain detected: exception '%s' "
+-                    "encountered again." % exc_value,
++                    "encountered again." % cause,
+                     ExceptionCycleWarning,
+                 )
+                 # Avoid infinite loop if there's a cyclic reference (#29393).
+                 break
++            exc_value = cause
+ 
+-        frames = []
+-        # No exceptions were supplied to ExceptionReporter
+-        if not exceptions:
+-            return frames
+-
+-        # In case there's just one exception, take the traceback from self.tb
+-        exc_value = exceptions.pop()
+-        tb = self.tb if not exceptions else exc_value.__traceback__
++        def traceback_frames():
++            for exc_value, cause, explicit in reversed(exceptions):
++                tb = self.tb if exc_value is self.exc_value else exc_value.__traceback__
++                while tb is not None:
++                    yield tb, cause, explicit
++                    tb = tb.tb_next
+ 
+-        while tb is not None:
++        frames = []
++        for tb, exc_cause, exc_cause_explicit in traceback_frames():
+             # Support for __traceback_hide__ which is used by a few libraries
+             # to hide internal frames.
+             if tb.tb_frame.f_locals.get('__traceback_hide__'):
+-                tb = tb.tb_next
+                 continue
+             filename = tb.tb_frame.f_code.co_filename
+             function = tb.tb_frame.f_code.co_name
+@@ -445,8 +443,8 @@ class ExceptionReporter:
+                 context_line = '<source code not available>'
                  post_context = []
              frames.append({
-                 'exc_cause': explicit_or_implicit_cause(exc_value),
+-                'exc_cause': explicit_or_implicit_cause(exc_value),
 -                'exc_cause_explicit': getattr(exc_value, '__cause__', True),
-+                'exc_cause_explicit': getattr(exc_value, '__cause__', None) is not None,
++                'exc_cause': exc_cause,
++                'exc_cause_explicit': exc_cause_explicit,
                  'tb': tb,
                  'type': 'django' if module_name.startswith('django.') else 'user',
                  'filename': filename,
+@@ -459,15 +457,6 @@ class ExceptionReporter:
+                 'post_context': post_context,
+                 'pre_context_lineno': pre_context_lineno + 1,
+             })
+-
+-            # If the traceback for current exception is consumed, try the
+-            # other exception.
+-            if not tb.tb_next and exceptions:
+-                exc_value = exceptions.pop()
+-                tb = exc_value.__traceback__
+-            else:
+-                tb = tb.tb_next
+-
+         return frames
+ 
+ 
 diff --git a/django/views/templates/technical_500.html b/django/views/templates/technical_500.html
 index f0cadf03bd..4e7c4b860d 100644
 --- a/django/views/templates/technical_500.html

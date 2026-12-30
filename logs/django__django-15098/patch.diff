@@ -1,60 +1,43 @@
 diff --git a/django/urls/resolvers.py b/django/urls/resolvers.py
-index 6ea18dd22f..a8eaf3d8c6 100644
+index 6ea18dd22f..96cf627dd0 100644
 --- a/django/urls/resolvers.py
 +++ b/django/urls/resolvers.py
-@@ -322,8 +322,9 @@ class LocalePrefixPattern:
+@@ -322,7 +322,7 @@ class LocalePrefixPattern:
  
      def match(self, path):
          language_prefix = self.language_prefix
 -        if path.startswith(language_prefix):
--            return path[len(language_prefix):], (), {}
-+        prefix_length = len(language_prefix)
-+        if path[:prefix_length].lower() == language_prefix.lower():
-+            return path[prefix_length:], (), {}
++        if path[:len(language_prefix)].lower() == language_prefix.lower():
+             return path[len(language_prefix):], (), {}
          return None
  
-     def check(self):
 diff --git a/django/utils/translation/trans_real.py b/django/utils/translation/trans_real.py
-index 7dcc77b46c..97e398a169 100644
+index 7dcc77b46c..1724014807 100644
 --- a/django/utils/translation/trans_real.py
 +++ b/django/utils/translation/trans_real.py
-@@ -43,7 +43,21 @@ language_code_re = _lazy_re_compile(
+@@ -43,7 +43,7 @@ language_code_re = _lazy_re_compile(
      re.IGNORECASE
  )
  
 -language_code_prefix_re = _lazy_re_compile(r'^/(\w+([@-]\w+)?)(/|$)')
-+# Require a script and region for multi-part prefixes so that ordinary URL
-+# segments such as "de-simple-page" aren't mistaken for language codes.
-+language_code_prefix_re = _lazy_re_compile(r'''
-+    ^/(
-+        \w+
-+        (?:
-+            (?:-[a-z]{3}){0,3}      # Extended language subtags.
-+            -[a-z]{4}               # Script.
-+            -(?:[a-z]{2}|[0-9]{3})  # Region.
-+            (?:-[a-z0-9]{1,8})*     # Additional subtags.
-+            |-\w+
-+        )?
-+        (?:@\w+)?
-+    )(?:/|$)
-+    ''', re.IGNORECASE | re.VERBOSE)
++language_code_prefix_re = _lazy_re_compile(r'^/(\w+(?:-\w+)*(?:@\w+)?)(/|$)')
  
  
  @receiver(setting_changed)
-@@ -457,7 +471,7 @@ def get_languages():
-     """
-     Cache of settings.LANGUAGES in a dictionary for easy lookups by key.
-     """
--    return dict(settings.LANGUAGES)
-+    return {code.lower(): name for code, name in settings.LANGUAGES}
- 
- 
- @functools.lru_cache(maxsize=1000)
-@@ -474,6 +488,7 @@ def get_supported_language_variant(lang_code, strict=False):
-     <https://www.djangoproject.com/weblog/2007/oct/26/security-fix/>.
-     """
-     if lang_code:
-+        lang_code = lang_code.lower()
-         # If 'zh-hant-tw' is not supported, try special fallback or subsequent
-         # language codes i.e. 'zh-hant' and 'zh'.
-         possible_lang_codes = [lang_code]
+@@ -509,6 +509,16 @@ def get_language_from_path(path, strict=False):
+     if not regex_match:
+         return None
+     lang_code = regex_match[1]
++    if lang_code.count('-') + lang_code.count('@') > 1 and lang_code not in get_languages():
++        # Require a configured code for longer prefixes so that hyphenated
++        # URL slugs aren't mistaken for languages via a generic fallback.
++        lower_code = lang_code.lower()
++        for code in get_languages():
++            if code.lower() == lower_code:
++                lang_code = code
++                break
++        else:
++            return None
+     try:
+         return get_supported_language_variant(lang_code, strict=strict)
+     except LookupError:

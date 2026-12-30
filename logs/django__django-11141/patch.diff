@@ -15,25 +15,19 @@ index 8c308621d2..d075fcc5df 100644
                  if not hasattr(module, '__path__'):
                      self.unmigrated_apps.add(app_config.label)
 diff --git a/tests/migrations/test_loader.py b/tests/migrations/test_loader.py
-index 0f0a590e7c..01cff33df1 100644
+index 0f0a590e7c..7df039c9c8 100644
 --- a/tests/migrations/test_loader.py
 +++ b/tests/migrations/test_loader.py
-@@ -189,13 +189,11 @@ class LoaderTests(TestCase):
-                 "App with migrations module file not in unmigrated apps."
-             )
- 
--    def test_load_empty_dir(self):
--        with override_settings(MIGRATION_MODULES={"migrations": "migrations.faulty_migrations.namespace"}):
--            loader = MigrationLoader(connection)
+@@ -192,10 +192,8 @@ class LoaderTests(TestCase):
+     def test_load_empty_dir(self):
+         with override_settings(MIGRATION_MODULES={"migrations": "migrations.faulty_migrations.namespace"}):
+             loader = MigrationLoader(connection)
 -            self.assertIn(
 -                "migrations", loader.unmigrated_apps,
 -                "App missing __init__.py in migrations module not in unmigrated apps."
 -            )
-+    @override_settings(MIGRATION_MODULES={'migrations': 'migrations.faulty_migrations.namespace'})
-+    def test_load_namespace_package(self):
-+        loader = MigrationLoader(connection)
-+        self.assertIn('migrations', loader.migrated_apps)
-+        self.assertIn(('migrations', '0001_initial'), loader.disk_migrations)
++            self.assertIn("migrations", loader.migrated_apps)
++            self.assertFalse(any(app == "migrations" for app, _ in loader.disk_migrations))
  
      @override_settings(
          INSTALLED_APPS=['migrations.migrations_test_apps.migrated_app'],

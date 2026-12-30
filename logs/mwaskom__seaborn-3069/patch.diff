@@ -1,5 +1,5 @@
 diff --git a/seaborn/_core/plot.py b/seaborn/_core/plot.py
-index 4f0290a4..5fa508e7 100644
+index 4f0290a4..ea9a44ac 100644
 --- a/seaborn/_core/plot.py
 +++ b/seaborn/_core/plot.py
 @@ -25,7 +25,7 @@ from seaborn._marks.base import Mark
@@ -19,34 +19,26 @@ index 4f0290a4..5fa508e7 100644
                  paired_axis = axis in p._pair_spec.get("structure", {})
                  cat_scale = isinstance(scale, Nominal)
                  ok_dim = {"x": "col", "y": "row"}[axis]
-@@ -1627,6 +1626,21 @@ class Plotter:
- 
-     def _finalize_figure(self, p: Plot) -> None:
- 
-+        # Set nominal defaults before applying explicit limits, which may affect
-+        # more than one subplot when axes are shared.
-+        for sub in self._subplots:
-+            ax = sub["ax"]
-+            for axis in "xy":
-+                if isinstance(self._scales.get(sub[axis]), Nominal):
-+                    axis_obj = getattr(ax, f"{axis}axis")
-+                    axis_obj.grid(False, which="both")
-+                    n = len(axis_obj.get_majorticklocs())
-+                    if n:
-+                        bounds = (-.5, n - .5)
-+                        if axis == "y":
-+                            bounds = bounds[::-1]
-+                        getattr(ax, f"set_{axis}lim")(*bounds, auto=None)
-+
-         for sub in self._subplots:
+@@ -1631,10 +1630,21 @@ class Plotter:
              ax = sub["ax"]
              for axis in "xy":
-@@ -1642,6 +1656,8 @@ class Plotter:
-                         lo = cast(float, lo) - 0.5
-                     if isinstance(b, str):
-                         hi = cast(float, hi) + 0.5
-+                    if axis == "y" and isinstance(self._scales.get(axis_key), Nominal):
-+                        lo, hi = hi, lo
-                     ax.set(**{f"{axis}lim": (lo, hi)})
+                 axis_key = sub[axis]
++                axis_obj = getattr(ax, f"{axis}axis")
++
++                # Match the categorical plot defaults before applying explicit limits.
++                if isinstance(self._scales.get(axis_key), Nominal):
++                    axis_obj.grid(False, which="both")
++                    ticks = axis_obj.get_majorticklocs()
++                    if len(ticks):
++                        limits = (min(ticks) - .5, max(ticks) + .5)
++                        if axis == "y":
++                            limits = limits[::-1]
++                        getattr(ax, f"set_{axis}lim")(*limits, auto=None)
  
-         engine_default = None if p._target is not None else "tight"
+                 # Axis limits
+                 if axis_key in p._limits:
+-                    convert_units = getattr(ax, f"{axis}axis").convert_units
++                    convert_units = axis_obj.convert_units
+                     a, b = p._limits[axis_key]
+                     lo = a if a is None else convert_units(a)
+                     hi = b if b is None else convert_units(b)

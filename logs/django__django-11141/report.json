@@ -3,7 +3,7 @@
         "patch_is_None": false,
         "patch_exists": true,
         "patch_successfully_applied": true,
-        "resolved": false,
+        "resolved": true,
         "infra_failure": false,
         "tests_status": {
             "FAIL_TO_PASS": {
@@ -23,6 +23,7 @@
                     "test_first (migrations.test_loader.LoaderTests)",
                     "Files prefixed with underscore, tilde, or dot aren't loaded.",
                     "test_load (migrations.test_loader.LoaderTests)",
+                    "test_load_empty_dir (migrations.test_loader.LoaderTests)",
                     "test_load_import_error (migrations.test_loader.LoaderTests)",
                     "test_load_module_file (migrations.test_loader.LoaderTests)",
                     "test_load_unmigrated_dependency (migrations.test_loader.LoaderTests)",
@@ -38,9 +39,7 @@
                     "test_plan_handles_repeated_migrations (migrations.test_loader.LoaderTests)",
                     "test_run_before (migrations.test_loader.LoaderTests)"
                 ],
-                "failure": [
-                    "test_load_empty_dir (migrations.test_loader.LoaderTests)"
-                ]
+                "failure": []
             },
             "FAIL_TO_FAIL": {
                 "success": [],
